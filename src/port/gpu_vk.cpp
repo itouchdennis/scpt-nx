@@ -1918,7 +1918,11 @@ VkImageView VkBackend::BindTexture(const State& s, int stage, DrawTextures& stag
         // the bytes last drawn as the other kind (a depth map sampled as colour, a colour target as a depth map)
         if (d.linear && fi.bits == 32 && !(fi.depth && ShadowDepthKind(d.format) == 2)) {
             auto oit = targets_.find(TargetKey(d.data, !fi.depth));
-            if (oit != targets_.end() && oit->second.wseq && (!same || oit->second.wseq > same->wseq))
+            // (not the screen's depth buffer read as colour: night vision does that and wants the W-buffered depth
+            // the console keeps, linear in the view's distance; the host keeps z / w, near 1 everywhere, which blurred
+            // the whole picture. It reads guest memory as before.)
+            bool screen_depth = !fi.depth && oit != targets_.end() && oit->second.gw == guest_w_ && oit->second.gh == guest_h_;
+            if (oit != targets_.end() && oit->second.wseq && (!same || oit->second.wseq > same->wseq) && !screen_depth)
                 if (Target* a = AliasTarget(d, fi, oit->second)) return BindTargetTexture(s, stage, d, *a, stages);
         }
         if (same) return BindTargetTexture(s, stage, d, *same, stages);
