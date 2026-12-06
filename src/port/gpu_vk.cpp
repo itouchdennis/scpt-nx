@@ -151,6 +151,44 @@ void WriteDump(const char* base, uint32_t w, uint32_t h, const std::vector<uint8
 
 constexpr VkFormat kColourFormat = VK_FORMAT_B8G8R8A8_UNORM;  // guest memory's byte order: Sync copies it as it is
 
+// The console keeps one set of bytes at an address, the host a colour and a depth image: a surface drawn as one kind
+// and sampled as the other is reinterpreted here (AliasTarget). D24S8 is a dword depth << 8 | stencil, which
+// B8G8R8A8 holds as B the stencil, G, R and A the depth's low, middle and high byte. The texel at a byte offset in one
+// surface is the one at that offset in the other, whatever their widths (both linear). Pandora Tomorrow makes its
+// searchlights' shadow maps so: a depth map read as colour, drawn into a colour target, read as depth.
+//   p0: the sampled surface's pitch in texels, the drawn one's, the drawn one's height
+//   p1: the drawn image's host pixels per console pixel (x, y), the sampled one's
+const char* const kAliasHlsl = R"(
+cbuffer B : register(b1) { float4 p0; float4 p1; };
+Texture2D img : register(t0);
+struct O { float4 p : SV_Position; };
+O vs(uint id : SV_VertexID) {
+    O o;
+    float2 t = float2((id << 1) & 2, id & 2);
+    o.p = float4(t * float2(2, -2) + float2(-1, 1), 0, 1);
+    return o;
+}
+bool source(float4 p, out int2 at) {
+    uint2 dp = uint2(p.xy / p1.zw);
+    uint idx = dp.y * uint(p0.x) + dp.x, sp = max(uint(p0.y), 1u);
+    at = int2(float2(idx % sp, idx / sp) * p1.xy);
+    return idx / sp < uint(p0.z);
+}
+float4 tocolour(O i) : SV_Target {
+    int2 at;
+    if (!source(i.p, at)) return 0;
+    uint v = uint(round(saturate(img.Load(int3(at, 0)).r) * 16777215.0));
+    return float4(((v >> 8) & 255) / 255.0, (v & 255) / 255.0, 0, (v >> 16) / 255.0);
+}
+float todepth(O i) : SV_Depth {
+    int2 at;
+    if (!source(i.p, at)) return 1;
+    float4 c = img.Load(int3(at, 0));
+    uint a = uint(round(c.a * 255)), r = uint(round(c.r * 255)), g = uint(round(c.g * 255));
+    return float((a << 16) | (r << 8) | g) / 16777215.0;
+}
+)";
+
 // the overlay (port/overlay.h): ImGui's vertices in pixels, its font's alpha times their colour
 const char* const kUiHlsl = R"(
 cbuffer B : register(b1) { float4 xform; };
@@ -178,6 +216,7 @@ struct Target {
     uint64_t epoch = 0;          // last lock seen
     uint64_t sig = 0;            // guest memory as last matched
     bool drawn = false;          // the GPU wrote it since the last readback
+    uint64_t wseq = 0;           // the backend's write count when the GPU last wrote it (Mark)
     bool fixed = false;          // the shadow map: the console's size at any render scale
     std::vector<uint8_t> read;   // what Sync left in guest memory
 };
@@ -399,6 +438,14 @@ private:
     // a full screen pass into out (w x h): b1 the params, t0 to t2 the views (a dummy where null), s0 linear, s1 point
     void DrawPost(const vk::Image& out, uint32_t w, uint32_t h, bool clear, const Resolved& vs, const Resolved& ps,
                   const float* params, size_t bytes, std::initializer_list<VkImageView> views);
+    // DrawPost into a depth image, the pixel shader's SV_Depth written
+    void DrawPostDepth(const vk::Image& out, uint32_t w, uint32_t h, const Resolved& vs, const Resolved& ps,
+                       const float* params, size_t bytes, VkImageView view);
+    void Mark(Target* t) {
+        t->drawn = true;
+        t->wseq = ++wseq_;
+    }
+    Target* AliasTarget(const TextureDesc& d, const FormatInfo& fi, Target& src);
     // SMAA's blend of the frame t holds, null when it cannot run (its shaders failed)
     const vk::Image* Smaa(const Target& t);
     bool EnsureSmaa(uint32_t w, uint32_t h);
@@ -512,6 +559,13 @@ private:
     bool vin_set_ = false;
 
     std::unordered_map<uint64_t, Target> targets_;
+    // colour targets sampled as depth and depth targets as colour (AliasTarget): their bytes reinterpreted
+    struct Alias {
+        Target t;
+        uint64_t src_wseq = 0;
+    };
+    std::unordered_map<uint64_t, Alias> aliases_;
+    uint64_t wseq_ = 0;
     std::unordered_map<uint32_t, Tex> textures_;
     std::unordered_map<uint64_t, VkSampler> samplers_;
     vk::Image dummy_[4];  // by TexKind: what an empty stage samples
@@ -531,6 +585,7 @@ private:
     Assembled asm_;
 
     Resolved blit_vs_, blit_ps_;
+    Resolved alias_vs_, alias_colour_ps_, alias_depth_ps_;
     // the overlay: its shaders, its font, and a frame's vertices, indices and transform in the ring
     Resolved ui_vs_, ui_ps_;
     vk::Image ui_font_;
@@ -1286,6 +1341,11 @@ void VkBackend::CreateBlit() {
     Request(blit_ps_, kBlitHlsl, vk::Stage::Pixel, "psmain");
     Await({&blit_vs_, &blit_ps_});
     if (!blit_vs_.obj || !blit_ps_.obj) LOGE("vk: the present pass did not compile");
+    Request(alias_vs_, kAliasHlsl, vk::Stage::Vertex, "vs");
+    Request(alias_colour_ps_, kAliasHlsl, vk::Stage::Pixel, "tocolour");
+    Request(alias_depth_ps_, kAliasHlsl, vk::Stage::Pixel, "todepth");
+    Await({&alias_vs_, &alias_colour_ps_, &alias_depth_ps_});
+    if (!alias_vs_.obj || !alias_colour_ps_.obj || !alias_depth_ps_.obj) LOGE("vk: the colour/depth alias passes did not compile");
     Request(ui_vs_, kUiHlsl, vk::Stage::Vertex, "vs");
     Request(ui_ps_, kUiHlsl, vk::Stage::Pixel, "psmain");
     Await({&ui_vs_, &ui_ps_});
@@ -1415,6 +1475,96 @@ void VkBackend::DrawPost(const vk::Image& out, uint32_t w, uint32_t h, bool clea
     // the draws after this set their state afresh
     fixed_ = false;
     vin_set_ = false;
+}
+
+void VkBackend::DrawPostDepth(const vk::Image& out, uint32_t w, uint32_t h, const Resolved& vs, const Resolved& ps,
+                              const float* params, size_t bytes, VkImageView view) {
+    Alloc cb = Upload(bytes, size_t(ubo_align_));
+    std::memcpy(cb.cpu, params, bytes);
+    Outside();
+    VkRenderingAttachmentInfo depth{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    depth.imageView = out.attach;
+    depth.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+    depth.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+    ri.renderArea = {{0, 0}, {w, h}};
+    ri.layerCount = 1;
+    ri.pDepthAttachment = &depth;
+    if (out.aspect & VK_IMAGE_ASPECT_STENCIL_BIT) ri.pStencilAttachment = &depth;
+    VkCommandBuffer cmd = Cmd();
+    fn.vkCmdBeginRendering(cmd, &ri);
+    const float zero[4] = {};
+    PostState({0, float(h), float(w), -float(h), 0.0f, 1.0f}, {{0, 0}, {w, h}}, zero);
+    fn.vkCmdSetDepthTestEnable(cmd, VK_TRUE);
+    fn.vkCmdSetDepthWriteEnable(cmd, VK_TRUE);
+    fn.vkCmdSetDepthCompareOp(cmd, VK_COMPARE_OP_ALWAYS);
+    BindShaders(vs.obj, ps.obj);
+    VkDescriptorBufferInfo ubo{cb.buffer, cb.off, bytes};
+    VkDescriptorImageInfo img[3] = {{VK_NULL_HANDLE, view, VK_IMAGE_LAYOUT_GENERAL},
+                                    {VK_NULL_HANDLE, dummy_[kTex2D].view, VK_IMAGE_LAYOUT_GENERAL},
+                                    {VK_NULL_HANDLE, dummy_[kTex2D].view, VK_IMAGE_LAYOUT_GENERAL}};
+    VkDescriptorImageInfo smp[2] = {{blit_linear_, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED},
+                                    {blit_point_, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED}};
+    VkWriteDescriptorSet wr[3] = {};
+    for (auto& x : wr) x.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    wr[0].dstBinding = vk::kBindingUbo + 1;
+    wr[0].descriptorCount = 1;
+    wr[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    wr[0].pBufferInfo = &ubo;
+    wr[1].dstBinding = vk::kBindingTexture;
+    wr[1].descriptorCount = 3;
+    wr[1].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+    wr[1].pImageInfo = img;
+    wr[2].dstBinding = vk::kBindingSampler;
+    wr[2].descriptorCount = 2;
+    wr[2].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
+    wr[2].pImageInfo = smp;
+    fn.vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 3, wr);
+    fn.vkCmdDraw(cmd, 3, 1, 0, 0);
+    fn.vkCmdEndRendering(cmd);
+    pending_ = true;
+    fixed_ = false;
+    vin_set_ = false;
+}
+
+// the surface d samples (fi its format) as the other kind of target src holds, the bytes reinterpreted (kAliasHlsl):
+// kept per address, kind and size, made again when src was written since
+Target* VkBackend::AliasTarget(const TextureDesc& d, const FormatInfo& fi, Target& src) {
+    if (!alias_vs_.obj || !(fi.depth ? alias_depth_ps_.obj : alias_colour_ps_.obj)) return nullptr;
+    uint64_t key = (uint64_t(d.data) << 32) ^ (uint64_t(d.width) << 16) ^ d.height ^ (fi.depth ? 1ull << 63 : 0);
+    Alias& a = aliases_[key];
+    Target& t = a.t;
+    if (!t.img.image) {
+        t.depth = fi.depth;
+        t.gw = t.w = std::max(d.width, 1u);
+        t.gh = t.h = std::max(d.height, 1u);
+        t.fixed = true;
+        t.data = d.data;
+        VkImageUsageFlags use = fi.depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        if (!dev_.CreateImage(t.img, fi.depth ? dev_.depth_format : kColourFormat, t.w, t.h, 1, 1, 1, use)) {
+            aliases_.erase(key);
+            return nullptr;
+        }
+        InitLayout(t.img);
+        LOGI("vk: %08X sampled as %s %ux%u from a %s target %ux%u: its bytes reinterpreted", d.data,
+             fi.depth ? "depth" : "colour", t.gw, t.gh, src.depth ? "depth" : "colour", src.gw, src.gh);
+    }
+    if (a.src_wseq != src.wseq) {
+        a.src_wseq = src.wseq;
+        const float p[8] = {float(d.pitch ? d.pitch / 4 : d.width),
+                            float(src.depth ? src.gw : GuestPitch(src.gw) / 4),
+                            float(src.gh),
+                            0,
+                            float(src.w) / float(src.gw),
+                            float(src.h) / float(src.gh),
+                            float(t.w) / float(t.gw),
+                            float(t.h) / float(t.gh)};
+        if (fi.depth) DrawPostDepth(t.img, t.w, t.h, alias_vs_, alias_depth_ps_, p, sizeof(p), src.img.view);
+        else DrawPost(t.img, t.w, t.h, false, alias_vs_, alias_colour_ps_, p, sizeof(p), {src.img.view});
+        t.wseq = src.wseq;
+    }
+    return &t;
 }
 
 // the shaders once, the first time SMAA is on (a moment's wait; kept in the shader cache after), the lookups once, the
@@ -1605,8 +1755,8 @@ bool VkBackend::BindTargets(const State& s) {
     if (rt && ds && (rt->w != ds->w || rt->h != ds->h)) ds = nullptr;
     if (!rt && !ds) return false;
     if (rt && LatchCpuWrite(*rt)) UploadTarget(*rt, s.rt);
-    if (rt) rt->drawn = true;
-    if (ds) ds->drawn = true;
+    if (rt) Mark(rt);
+    if (ds) Mark(ds);
     bound_rt_ = rt;
     bound_ds_ = ds;
     return true;
@@ -1763,8 +1913,15 @@ VkImageView VkBackend::BindTexture(const State& s, int stage, DrawTextures& stag
     info.rect = d.linear;
     // rendered by the GPU: sample the target itself; DXT data loaded over a target's memory is not it
     auto tit = targets_.find(TargetKey(d.data, fi.depth));
-    if (tit != targets_.end() && !d.cube && d.depth == 1 && !fi.compressed) {
-        return BindTargetTexture(s, stage, d, tit->second, stages);
+    if (!d.cube && d.depth == 1 && !fi.compressed) {
+        Target* same = tit != targets_.end() ? &tit->second : nullptr;
+        // the bytes last drawn as the other kind (a depth map sampled as colour, a colour target as a depth map)
+        if (d.linear && fi.bits == 32 && !(fi.depth && ShadowDepthKind(d.format) == 2)) {
+            auto oit = targets_.find(TargetKey(d.data, !fi.depth));
+            if (oit != targets_.end() && oit->second.wseq && (!same || oit->second.wseq > same->wseq))
+                if (Target* a = AliasTarget(d, fi, oit->second)) return BindTargetTexture(s, stage, d, *a, stages);
+        }
+        if (same) return BindTargetTexture(s, stage, d, *same, stages);
     }
     return BindGuestTexture(stage, d, fi, stages);
 }
@@ -1798,6 +1955,8 @@ void VkBackend::SetFixedState() {
     fn.vkCmdSetDepthBoundsTestEnable(c, VK_FALSE);
     fn.vkCmdSetPrimitiveRestartEnable(c, VK_FALSE);
     fn.vkCmdSetLineWidth(c, 1.0f);
+    if (dev_.depth_clamp && fn.vkCmdSetDepthClampEnableEXT) fn.vkCmdSetDepthClampEnableEXT(c, VK_FALSE);
+    if (dev_.depth_clip && fn.vkCmdSetDepthClipEnableEXT) fn.vkCmdSetDepthClipEnableEXT(c, VK_TRUE);
     fixed_ = true;
     // and every state after it set again
     dyn_ = {};
@@ -2436,11 +2595,11 @@ void VkBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t cou
             }
         }
         LOGI("trace %llu (%llu): prim %u count %u, %s vs %016llX, ps %s %u combiners %016llX, zfunc %u zwrite %u, blend %u "
-             "%u/%u op %X, cwrite %X, stencil %u, cull %u, regs %04X light %u, vp %u,%u %ux%u, scissors %u %d,%d-%d,%d, rt %08X%s",
+             "%u/%u op %X, cwrite %X, stencil %u zen %u, cull %u, regs %04X light %u, vp %u,%u %ux%u, scissors %u %d,%d-%d,%d, rt %08X%s",
              (unsigned long long)draws_, (unsigned long long)(draws_ - frame_first), prim, count, sh.prog ? "prog" : (a.pretransformed ? "xyzrhw" : "fixed"),
              (unsigned long long)sh.vkey, pk.programmable ? "prog" : "ff", pk.count, (unsigned long long)sh.pkey,
              SimpleState(s, kMZFunc), SimpleState(s, kMZWriteEnable), SimpleState(s, kMBlendEnable), SimpleState(s, kMSrcBlend),
-             SimpleState(s, kMDestBlend), SimpleState(s, kMBlendOp), SimpleState(s, kMColorWriteEnable), s.rs[kRsStencilEnable], s.rs[kRsCullMode], a.regs,
+             SimpleState(s, kMDestBlend), SimpleState(s, kMBlendOp), SimpleState(s, kMColorWriteEnable), s.rs[kRsStencilEnable], s.rs[kRsZEnable], s.rs[kRsCullMode], a.regs,
              s.rs[kRsLighting], s.viewport.x, s.viewport.y, s.viewport.w, s.viewport.h, s.scissor_count,
              int(s.scissors[0]), int(s.scissors[1]), int(s.scissors[2]), int(s.scissors[3]), s.rt.data, tex.c_str());
     }
@@ -2576,7 +2735,7 @@ void VkBackend::ClearTargets(Target* rt, Target* ds, const State& s, uint32_t co
         at[n] = {VK_IMAGE_ASPECT_COLOR_BIT, 0, {}};
         Color(color, at[n].clearValue.color.float32);
         n++;
-        rt->drawn = true;
+        Mark(rt);
     }
     if (ds) {
         VkImageAspectFlags aspect = ((flags & kClearZ) ? VK_IMAGE_ASPECT_DEPTH_BIT : 0) |
@@ -2584,7 +2743,7 @@ void VkBackend::ClearTargets(Target* rt, Target* ds, const State& s, uint32_t co
         at[n] = {aspect, 0, {}};
         at[n].clearValue.depthStencil = {std::clamp(z, 0.0f, 1.0f), stencil & 0xFF};
         n++;
-        ds->drawn = true;
+        Mark(ds);
     }
     fn.vkCmdClearAttachments(Cmd(), n, at, uint32_t(rs.size()), rs.data());
 }
@@ -2666,7 +2825,7 @@ void VkBackend::Copy(const Surface& src, const Surface& dst, uint32_t count, uin
                           uint32_t(regions.size()), regions.data(), same ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
         pending_ = true;
     }
-    dst_t->drawn = true;
+    Mark(dst_t);
 }
 
 // the CPU reads a surface the GPU drew: bring the pixels back

@@ -159,12 +159,18 @@ bool Device::CreateDevice() {
     std::vector<VkExtensionProperties> exts = DeviceExtensions(phys);
     std::vector<const char*> want(std::begin(kDeviceExtensions), std::end(kDeviceExtensions));
     custom_border = HasExtension(exts, VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME);
+    bool clip_ext = HasExtension(exts, VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME);
+    VkPhysicalDeviceDepthClipEnableFeaturesEXT clip{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_CLIP_ENABLE_FEATURES_EXT};
 
     VkPhysicalDeviceCustomBorderColorFeaturesEXT border{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CUSTOM_BORDER_COLOR_FEATURES_EXT};
     VkPhysicalDeviceShaderObjectFeaturesEXT object{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_OBJECT_FEATURES_EXT};
     VkPhysicalDeviceVulkan13Features v13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
     VkPhysicalDeviceFeatures2 have{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
     have.pNext = &v13;
+    if (clip_ext) {
+        clip.pNext = have.pNext;
+        have.pNext = &clip;
+    }
     v13.pNext = &object;
     if (custom_border) object.pNext = &border;
     fn.vkGetPhysicalDeviceFeatures2(phys, &have);
@@ -189,11 +195,25 @@ bool Device::CreateDevice() {
     v13_on.pNext = &object_on;
     VkPhysicalDeviceFeatures2 on{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
     on.pNext = &v13_on;
+    // primitives in front of the near plane are cut away, as the console's: with shader objects the driver may
+    // otherwise keep them, depth 0 (a searchlight's lens covered its whole shadow map, the beam vanished)
+    VkPhysicalDeviceDepthClipEnableFeaturesEXT clip_on{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_CLIP_ENABLE_FEATURES_EXT};
+    depth_clip = clip_ext && clip.depthClipEnable;
+    if (depth_clip) {
+        clip_on.depthClipEnable = VK_TRUE;
+        clip_on.pNext = on.pNext;
+        on.pNext = &clip_on;
+        want.push_back(VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME);
+    }
     on.features.samplerAnisotropy = have.features.samplerAnisotropy;
     on.features.fillModeNonSolid = have.features.fillModeNonSolid;
     on.features.occlusionQueryPrecise = have.features.occlusionQueryPrecise;  // visibility tests count pixels
     precise_occlusion = have.features.occlusionQueryPrecise;
     on.features.textureCompressionBC = have.features.textureCompressionBC;
+    // with shader objects the depth clamp is a state of its own: set off (SetFixedState), else the driver's choice;
+    // clamped, a mesh in front of the near plane covered a searchlight's whole shadow map with depth 0
+    on.features.depthClamp = have.features.depthClamp;
+    depth_clamp = have.features.depthClamp;
     if (!have.features.textureCompressionBC) LOGW("vk: %s has no DXT textures", props.deviceName);
     max_anisotropy = have.features.samplerAnisotropy ? props.limits.maxSamplerAnisotropy : 1.0f;
 

@@ -119,6 +119,8 @@ namespace gpu::vk {
     X(vkCmdBindShadersEXT)                                                                                            \
     X(vkCmdSetVertexInputEXT)                                                                                         \
     X(vkCmdSetPolygonModeEXT)                                                                                         \
+    X(vkCmdSetDepthClampEnableEXT)                                                                                    \
+    X(vkCmdSetDepthClipEnableEXT)                                                                                     \
     X(vkCmdSetRasterizationSamplesEXT)                                                                                \
     X(vkCmdSetSampleMaskEXT)                                                                                          \
     X(vkCmdSetAlphaToCoverageEnableEXT)                                                                               \
@@ -175,6 +177,8 @@ public:
     bool custom_border = false;                   // VK_EXT_custom_border_color: any border colour, not just three
     float max_anisotropy = 1;
     bool precise_occlusion = false;  // occlusion queries count samples, not just any
+    bool depth_clamp = false;  // the feature on: vkCmdSetDepthClampEnableEXT takes it off
+    bool depth_clip = false;   // VK_EXT_depth_clip_enable: vkCmdSetDepthClipEnableEXT turns near/far clipping on
 
     // the swap chain, made again by Resize; false while the window has no size
     VkSurfaceKHR surface = VK_NULL_HANDLE;
