@@ -374,11 +374,21 @@ size_t ThreadStackSize() {
 }
 
 namespace {
-// the cores the process may use, 0 to 2 (core 3 is the system's and does not time-slice the default priority)
+// the cores the process may use: 0 to 2, and core 3 when the process has it (a HOME-menu forwarder's NPDM allows
+// cores 0-3; hbmenu over a title or the album applet gives 0-2). Measured in scbl-nx on the console: a thread on core
+// 3 runs 81-89% of the time at the default priority, the system takes the rest; the threads that own a core (the
+// game's and the render thread, TakeCore) stay on theirs, the others share cores 0 and 3. SCPT_CORE3=0 keeps 0-2.
 u32 GameCores() {
-    u64 mask = 0;
-    if (R_FAILED(svcGetInfo(&mask, InfoType_CoreMask, CUR_PROCESS_HANDLE, 0))) return 0;
-    return u32(mask & 0x7);
+    static const u32 cores = [] {
+        u64 mask = 0;
+        if (R_FAILED(svcGetInfo(&mask, InfoType_CoreMask, CUR_PROCESS_HANDLE, 0))) return 0u;
+        const char* e = std::getenv("SCPT_CORE3");
+        bool core3 = (mask & 0x8) && !(e && *e == '0');
+        LOGR("threads: process cores %llX, %s", (unsigned long long)mask,
+             core3 ? "core 3 for the threads without a core of their own" : "cores 0-2");
+        return u32(mask & 0x7) | (core3 ? 0x8u : 0u);
+    }();
+    return cores;
 }
 
 constexpr s32 kDefaultPriority = 0x2C;
@@ -386,8 +396,8 @@ constexpr s32 kOwnerPriority = 0x2B;  // above the others, so one that strays on
 std::atomic<Handle> g_core_owner[3] = {};
 }  // namespace
 
-// Every thread prefers core 0 and may run on all three: the game's thread and the render thread take core 2 and
-// core 1 for their own (TakeCore). Dealt round robin before, the two often shared a core while another stood idle.
+// Every thread prefers core 0 and may run on all the process's cores (with core 3, see GameCores): the game's thread
+// and the render thread take core 2 and core 1 for their own (TakeCore). Dealt round robin before, the two often shared a core while another stood idle.
 void ThreadStarted() {
     u32 mask = GameCores();
     if (!mask || !(mask & (mask - 1))) return;
