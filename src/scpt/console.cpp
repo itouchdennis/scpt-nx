@@ -1,9 +1,9 @@
 // Pandora Tomorrow's console commands from the host: through the player controller's script ConsoleCommand (Actor's
-// native, as the game's own console would send a line: the controller, its pawn, then the engine). A test aid on
-// Linux: SCPT_CONSOLE=<file> reads that file twice a second on the game thread, runs each line and removes the file
-// (e.g. "open 1_1_2_EMBASSY", "ghost", "god"); the output goes to the log. Lines starting with ! are the host's
-// scripted pad on port 0, run one after another with the commands: "!press A 200" (ms), "!hold LT 1500",
-// "!stick <lx> <ly> <rx> <ry> <ms>" (-1..1), "!wait <ms>".
+// native, as the game's own console would send a line: the controller, its pawn, then the engine). A test aid:
+// SCPT_CONSOLE=<file> (on the Switch sdmc:/switch/scpt/console.txt, put there over FTP) is read twice a second, each
+// line run and the file removed (e.g. "open 1_1_2_EMBASSY", "ghost", "god"); the output goes to the log. Lines
+// starting with ! are the host's scripted pad on port 0, run one after another with the commands: "!press A 200"
+// (ms), "!hold LT 1500", "!stick <lx> <ly> <rx> <ry> <ms>" (-1..1), "!wait <ms>".
 #include "game/console.h"
 
 #include <cstdio>
@@ -46,7 +46,7 @@ bool g_step_started = false;
 
 Step Parse(const std::string& line) {
     Step st;
-    if (line.rfind("!peek", 0) == 0 || line.rfind("!trace", 0) == 0 || line.rfind("!withbool", 0) == 0 || line.rfind("!props", 0) == 0 || line.rfind("!classes", 0) == 0 || line.rfind("!find", 0) == 0 || line.rfind("!tp", 0) == 0 || line.rfind("!rot", 0) == 0 ||
+    if (line.rfind("!funcs", 0) == 0 || line.rfind("!call", 0) == 0 || line.rfind("!peek", 0) == 0 || line.rfind("!trace", 0) == 0 || line.rfind("!withbool", 0) == 0 || line.rfind("!props", 0) == 0 || line.rfind("!classes", 0) == 0 || line.rfind("!find", 0) == 0 || line.rfind("!tp", 0) == 0 || line.rfind("!rot", 0) == 0 ||
         line.rfind("!where", 0) == 0) {
         st.command = line;  // a host command, run at its turn like a console command
         return st;
@@ -154,6 +154,58 @@ void HostCommand(X86Context& ctx, uint32_t pc, const std::string& line) {
                      fcls.data(), off, v, double(F32(obj + off)));
             }
         }
+    } else if (op == "funcs") {  // !funcs <hex object or class name> [name text]: the script functions of its class
+        std::string what, filter;
+        in >> what >> filter;
+        filter = Lower(filter);
+        uint32_t obj = uint32_t(std::strtoul(what.c_str(), nullptr, 16));
+        if (!ue::Valid(obj)) obj = ue::EachObject(ue::FindName(what), [](uint32_t) { return true; });
+        uint32_t fname = ue::FindName("Function");
+        for (uint32_t c = obj ? ue::ObjectClass(obj) : 0; c && ue::Valid(c); c = R32(c + ue::kSuper)) {
+            std::string out;
+            for (uint32_t f = R32(c + ue::kChildren); f && ue::Valid(f); f = R32(f + ue::kNext)) {
+                if (ue::ObjectName(ue::ObjectClass(f)) != fname) continue;
+                std::string n(ue::NameText(ue::ObjectName(f)));
+                if (filter.empty() || Lower(n).find(filter) != std::string::npos) out += n + " ";
+            }
+            std::string_view cn = ue::NameText(ue::ObjectName(c));
+            if (!out.empty()) LOGI("console: funcs %.*s: %s", int(cn.size()), cn.data(), out.c_str());
+            if (cn == "Object") break;
+        }
+    } else if (op == "call") {  // !call <hex object or class name> <function>: called without parameters
+        std::string what, fn;
+        in >> what >> fn;
+        uint32_t obj = uint32_t(std::strtoul(what.c_str(), nullptr, 16));
+        if (!ue::Valid(obj)) obj = ue::EachObject(ue::FindName(what), [](uint32_t) { return true; });
+        uint32_t f = obj ? ue::FindField(ue::ObjectClass(obj), ue::FindName(fn)) : 0;
+        if (f) {
+            static uint32_t parms = 0;
+            if (!parms) parms = mem::AllocSystem(0x400);
+            std::memset(HostPtr(parms), 0, 0x400);
+            // its parameters (the function's properties, in order) take the numbers given, a bool its bit
+            std::string params;
+            for (uint32_t p = R32(f + ue::kChildren); p && ue::Valid(p); p = R32(p + ue::kNext)) {
+                std::string_view pc = ue::NameText(ue::ObjectName(ue::ObjectClass(p)));
+                if (pc.find("Property") == std::string_view::npos) continue;
+                uint32_t off = R32(p + ue::kPropertyOffset);
+                std::string v;
+                bool given = static_cast<bool>(in >> v);
+                if (given && off < 0x3F0) {
+                    if (pc == "FloatProperty") {
+                        float x = std::strtof(v.c_str(), nullptr);
+                        std::memcpy(HostPtr(parms + off), &x, 4);
+                    } else if (pc == "BoolProperty") {
+                        W32(parms + off, std::atoi(v.c_str()) ? R32(p + kBoolMask) : 0);
+                    } else {
+                        W32(parms + off, uint32_t(std::strtol(v.c_str(), nullptr, 0)));
+                    }
+                }
+                params += std::string(ue::NameText(ue::ObjectName(p))) + "(" + std::string(pc) + ")" + (given ? "=" + v : "") + " ";
+            }
+            LOGI("console: call %s parameters: %s", fn.c_str(), params.c_str());
+            ue::ProcessEvent(ctx, obj, f, parms);
+        }
+        LOGI("console: call %s.%s on %08X: %s", what.c_str(), fn.c_str(), obj, f ? "done" : "no such function");
     } else if (op == "peek") {  // !peek <hex address> [dwords]: guest memory as hex and float
         std::string hex;
         uint32_t n = 4;
@@ -290,54 +342,69 @@ const std::vector<LevelList>& Levels() {
 
 namespace scpt {
 
-void ConsoleTick(X86Context& ctx) {
+// the file's lines into the script, twice a second; from Swap and from each pad read (a screen that waits for a
+// button without presenting frames still takes the script's presses)
+void ReadScript() {
+#ifdef SCPT_SWITCH
+    // on the console: the file in the game's folder, put there over FTP while the game runs
+    static const char* file = getenv("SCPT_CONSOLE") ? getenv("SCPT_CONSOLE") : "sdmc:/switch/scpt/console.txt";
+#else
     static const char* file = getenv("SCPT_CONSOLE");
-    static int wait = 0;
+#endif
+    if (!file || !*file) return;
     static bool said = false;
-    if (file && *file && !said) said = true, LOGI("console: reading %s", file);
-    if (file && *file && wait-- <= 0) {
-        wait = 30;
-        std::ifstream in(file);
-        if (in) {
-            std::string line;
-            std::vector<std::string> lines;
-            while (std::getline(in, line))
-                if (!line.empty() && line.back() == '\r') line.pop_back(), lines.push_back(line);
-                else if (!line.empty()) lines.push_back(line);
-            in.close();
-            std::remove(file);
-            LOGI("console: %zu lines from %s", lines.size(), file);
-            std::lock_guard lock(g_lock);
-            for (auto& l : lines) {
-                if (l[0] == '!') g_steps.push_back(Parse(l));
-                else {
-                    Step st;
-                    st.command = l;
-                    g_steps.push_back(st);
-                }
-            }
+    if (!said) said = true, LOGI("console: reading %s", file);
+    static std::chrono::steady_clock::time_point next{};
+    auto now = std::chrono::steady_clock::now();
+    if (now < next) return;
+    next = now + std::chrono::milliseconds(500);
+    std::ifstream in(file);
+    if (!in) return;
+    std::string line;
+    std::vector<std::string> lines;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (!line.empty()) lines.push_back(line);
+    }
+    in.close();
+    std::remove(file);
+    LOGI("console: %zu lines from %s", lines.size(), file);
+    std::lock_guard lock(g_lock);
+    for (auto& l : lines) {
+        if (l[0] == '!') g_steps.push_back(Parse(l));
+        else {
+            Step st;
+            st.command = l;
+            g_steps.push_back(st);
         }
     }
+}
+
+// the pad steps at the script's front: started, and taken off when their time is up; under g_lock
+void AdvancePad() {
+    auto now = std::chrono::steady_clock::now();
+    while (!g_steps.empty() && g_steps.front().command.empty()) {
+        if (!g_step_started) {
+            g_step_started = true;
+            g_step_end = now + std::chrono::milliseconds(g_steps.front().ms);
+            return;
+        }
+        if (now < g_step_end) return;
+        g_steps.pop_front();
+        g_step_started = false;
+    }
+}
+
+void ConsoleTick(X86Context& ctx) {
+    ReadScript();
     // the script: commands at their turn, pad steps until their time is up
     for (;;) {
         Step st;
         {
             std::lock_guard lock(g_lock);
-            if (g_steps.empty()) break;
-            auto now = std::chrono::steady_clock::now();
-            Step& front = g_steps.front();
-            if (front.command.empty()) {
-                if (!g_step_started) {
-                    g_step_started = true;
-                    g_step_end = now + std::chrono::milliseconds(front.ms);
-                    break;
-                }
-                if (now < g_step_end) break;
-                g_steps.pop_front();
-                g_step_started = false;
-                continue;
-            }
-            st = front;
+            AdvancePad();
+            if (g_steps.empty() || g_steps.front().command.empty()) break;
+            st = g_steps.front();
         }
         if (!Run(ctx, st.command)) break;  // no controller yet
         std::lock_guard lock(g_lock);
@@ -358,7 +425,9 @@ void ConsoleTick(X86Context& ctx) {
 
 // the scripted pad step's buttons and sticks over port 0's
 void ScriptPad(input::Pad& pad) {
+    ReadScript();
     std::lock_guard lock(g_lock);
+    AdvancePad();
     if (g_steps.empty() || !g_step_started || !g_steps.front().command.empty()) return;
     const Step& st = g_steps.front();
     pad.buttons |= st.buttons;
