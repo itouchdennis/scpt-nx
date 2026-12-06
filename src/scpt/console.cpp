@@ -395,8 +395,49 @@ void AdvancePad() {
     }
 }
 
+// autoexec.txt beside the game (sdmc:/switch/scpt/autoexec.txt; Linux: SCPT_AUTOEXEC=<file>): its lines run each
+// time a level's player controller appears, e.g. "god" for a whole playthrough, "@<map> <line>" in that map only;
+// the file stays
+void AutoExec() {
+#ifdef SCPT_SWITCH
+    static const char* file = getenv("SCPT_AUTOEXEC") ? getenv("SCPT_AUTOEXEC") : "sdmc:/switch/scpt/autoexec.txt";
+#else
+    static const char* file = getenv("SCPT_AUTOEXEC");
+#endif
+    if (!file || !*file) return;
+    static uint32_t last = 0;
+    static int wait = 0;
+    if (wait-- > 0) return;
+    wait = 30;
+    uint32_t pc = PlayerController();
+    if (!pc || pc == last) return;
+    last = pc;
+    std::ifstream in(file);
+    if (!in) return;
+    // the map: the package the controller's level is in ("@<map> <line>" runs in that map only)
+    std::string map;
+    for (uint32_t o = pc; o && ue::Valid(o); o = R32(o + ue::kOuter)) map = std::string(ue::NameText(ue::ObjectName(o)));
+    std::string line;
+    std::lock_guard lock(g_lock);
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty() || line[0] == '#') continue;
+        if (line[0] == '@') {
+            size_t sp = line.find(' ');
+            if (sp == std::string::npos || Lower(line.substr(1, sp - 1)) != Lower(map)) continue;
+            line = line.substr(sp + 1);
+        }
+        Step st;
+        if (line[0] == '!') st = Parse(line);
+        else st.command = line;
+        g_steps.push_back(st);
+    }
+    LOGI("console: %s for the controller %08X in %s", file, pc, map.c_str());
+}
+
 void ConsoleTick(X86Context& ctx) {
     ReadScript();
+    AutoExec();
     // the script: commands at their turn, pad steps until their time is up
     for (;;) {
         Step st;
