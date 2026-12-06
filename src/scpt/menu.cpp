@@ -319,6 +319,7 @@ namespace game {
 
 void FrameTick(X86Context& ctx) {
     scpt::UpdateAiming();
+    scpt::ConsoleTick(ctx);
     bool a_pressed = std::exchange(g_in.a_pressed, false);
     uint16_t pressed = std::exchange(g_in.pressed, 0);
     if (!Resolve()) return;
@@ -343,6 +344,7 @@ void FrameTick(X86Context& ctx) {
 
 void MenuPad(int port, input::Pad& pad) {
     if (port != 0) return;
+    scpt::ScriptPad(pad);
     bool a = pad.analog[0] > 0x20;
     if (!g_set.page) {
         if (a && !g_in.a_down) g_in.a_pressed = true;
