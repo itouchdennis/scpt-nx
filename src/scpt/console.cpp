@@ -371,6 +371,11 @@ void ReadScript() {
     LOGI("console: %zu lines from %s", lines.size(), file);
     std::lock_guard lock(g_lock);
     for (auto& l : lines) {
+        if (l == "!trace") {  // (at once: a screen that presents without Swap runs no script commands)
+            gpu::g_trace_request = true;
+            LOGI("console: trace requested");
+            continue;
+        }
         if (l[0] == '!') g_steps.push_back(Parse(l));
         else {
             Step st;

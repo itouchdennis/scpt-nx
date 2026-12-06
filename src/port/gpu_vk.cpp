@@ -217,6 +217,7 @@ struct Target {
     uint64_t sig = 0;            // guest memory as last matched
     bool drawn = false;          // the GPU wrote it since the last readback
     uint64_t wseq = 0;           // the backend's write count when the GPU last wrote it (Mark)
+    uint64_t cpu_epoch = 0;      // the CPU writes' epoch then (DirtyEpochNow): a later one at its address is newer
     bool fixed = false;          // the shadow map: the console's size at any render scale
     std::vector<uint8_t> read;   // what Sync left in guest memory
 };
@@ -444,6 +445,7 @@ private:
     void Mark(Target* t) {
         t->drawn = true;
         t->wseq = ++wseq_;
+        t->cpu_epoch = DirtyEpochNow();
     }
     Target* AliasTarget(const TextureDesc& d, const FormatInfo& fi, Target& src);
     // SMAA's blend of the frame t holds, null when it cannot run (its shaders failed)
@@ -1915,6 +1917,10 @@ VkImageView VkBackend::BindTexture(const State& s, int stage, DrawTextures& stag
     auto tit = targets_.find(TargetKey(d.data, fi.depth));
     if (!d.cube && d.depth == 1 && !fi.compressed) {
         Target* same = tit != targets_.end() ? &tit->second : nullptr;
+        // a target of another size is not this texture: the game reuses memory, and Pandora Tomorrow writes its
+        // end-of-mission picture (640x480) by CPU where the glow chain's 256x256 target lies; that target held only
+        // its corner and stretched it over the screen. The bytes in memory are the texture then.
+        if (same && (same->gw != d.width || same->gh != d.height)) same = nullptr;
         // the bytes last drawn as the other kind (a depth map sampled as colour, a colour target as a depth map)
         if (d.linear && fi.bits == 32 && !(fi.depth && ShadowDepthKind(d.format) == 2)) {
             auto oit = targets_.find(TargetKey(d.data, !fi.depth));
@@ -1922,7 +1928,10 @@ VkImageView VkBackend::BindTexture(const State& s, int stage, DrawTextures& stag
             // the console keeps, linear in the view's distance; the host keeps z / w, near 1 everywhere, which blurred
             // the whole picture. It reads guest memory as before.)
             bool screen_depth = !fi.depth && oit != targets_.end() && oit->second.gw == guest_w_ && oit->second.gh == guest_h_;
-            if (oit != targets_.end() && oit->second.wseq && (!same || oit->second.wseq > same->wseq) && !screen_depth)
+            // (nor bytes the CPU wrote after the GPU drew there: the end-of-mission picture over a shadow map)
+            bool cpu_newer = oit != targets_.end() && DirtyEpoch(d.data) > oit->second.cpu_epoch;
+            if (oit != targets_.end() && oit->second.wseq && (!same || oit->second.wseq > same->wseq) && !screen_depth &&
+                !cpu_newer)
                 if (Target* a = AliasTarget(d, fi, oit->second)) return BindTargetTexture(s, stage, d, *a, stages);
         }
         if (same) return BindTargetTexture(s, stage, d, *same, stages);
