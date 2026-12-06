@@ -5,6 +5,20 @@ yourself, from your own copy of the game ([docs/HOW_TO_BUILD.md](docs/HOW_TO_BUI
 scpt-nx starts from [scct-nx](https://github.com/itouchdennis/scct-nx) v0.3.0, which starts from
 [scda-nx](https://github.com/itouchdennis/scda-nx) v0.4.9; their changelogs have the history of the shared code. The
 entries below v0.3.4 are scct-nx's.
+## v0.4.0
+- The searchlights' beams show (the Embassy, part 2: "stay in the light"). Each searchlight has a shadow map the game
+  makes by reading a depth map as colour and back as depth at the same address; the renderer now reinterprets such
+  surfaces, and it clips what lies in front of the near plane (the lamp's own lens had filled the map).
+- The end-of-mission picture is shown whole: it was stretched and cut off, the corner of a smaller surface at the
+  same address.
+- The clocks are left to the system or your overclocking tool by default (CPU CLOCK "SYSTEM", `cpu_clock = 0`): the
+  port set the official clocks before and undid an overclock, and the game is bound by the CPU. A CPU clock picked in
+  RECOMP OPTIONS (1020 to 1785 MHz) works as before.
+- The Switch's fourth CPU core is used when the game is started from a HOME-menu forwarder (the threads without a
+  core of their own share it); `SCPT_CORE3=0` keeps cores 0 to 2.
+- Test aids: a console file (`sdmc:/switch/scpt/console.txt`) and `autoexec.txt` run console commands, such as
+  `open <map>` or `god`; without these files nothing changes.
+
 ## v0.3.7
 - The A that opens RECOMP OPTIONS in the pause menu no longer changes the first setting there: the resolution
   switched between 720p and 1080p each time the page opened, so the chosen one seemed not to be kept.
