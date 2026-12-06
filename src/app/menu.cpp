@@ -64,7 +64,7 @@ constexpr uint32_t kFpsCaps[] = {30, 60};
 constexpr uint32_t kFpsCaps[] = {30, 60, 75, 90, 120, 144, 165, 240, 360, kFpsCapRefresh, 0};
 #endif
 // the CPU clocks the Switch runs at, MHz
-constexpr uint32_t kCpuClocks[] = {1020, 1224, 1428, 1581, 1785};
+constexpr uint32_t kCpuClocks[] = {0, 1020, 1224, 1428, 1581, 1785};  // 0: the system's (or an overclocking tool's)
 constexpr uint32_t kVersusFpsCaps[] = {30, 60, 75, 90, 120, 144, 165, kVersusMaxFps, kFpsCapRefresh, 0};
 // co-op steps last whole ms, so each rate is the top of its step: 1000/rate rounds down to the same period
 constexpr uint32_t kTickRates[] = {0, 30, 50, 60, 100, 111, 125, 142};
@@ -663,7 +663,8 @@ bool StepDisplayRow(int id, int step, Settings& s, char (&text)[64]) {
         }
         case kCpuClock: {
             uint32_t mhz = kCpuClocks[StepTable(kCpuClocks, s.cpu_clock, step)];
-            std::snprintf(text, sizeof(text), mhz == 1020 ? "%u MHZ (DEFAULT)" : "%u MHZ", mhz);
+            if (!mhz) std::snprintf(text, sizeof(text), "SYSTEM (DEFAULT)");
+            else std::snprintf(text, sizeof(text), "%u MHZ", mhz);
             return true;
         }
         default:

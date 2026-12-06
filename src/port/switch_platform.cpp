@@ -101,7 +101,8 @@ bool g_relaunched = false;
 bool g_sockets = false;
 
 // Nintendo's official clocks for games, no boost mode and no overclock: that is left to the players' own tools
-// (sys-clk). The CPU follows its setting, 1020 MHz unless the player picks more
+// (sys-clk, Horizon OC). With cpu_clock 0 (the default) the port sets no clock at all and an overclocking tool's stay;
+// with a CPU clock picked, the CPU runs at it and the GPU and memory at the official clocks of the mode
 constexpr u32 kCpuOfficial = 1020000000;
 constexpr u32 kGpuHandheld = 384000000;
 constexpr u32 kGpuDocked = 768000000;
@@ -146,10 +147,9 @@ void SetClocks(u32 cpu_hz, bool docked) {
          gpu ? "" : " (not set)", ClockRate(PcvModuleId_EMC) / 1000000, mem ? "" : " (not set)");
 }
 
-void RaiseClocks() {
-    appletSetCpuBoostMode(ApmCpuBoostMode_Normal);
-    SetClocks(kCpuOfficial, Docked());
-}
+bool g_clocks_set = false;  // the port set clocks (a CPU clock was picked): put the system's back at the end
+
+void RaiseClocks() { appletSetCpuBoostMode(ApmCpuBoostMode_Normal); }
 
 }  // namespace
 
@@ -183,14 +183,29 @@ void KeepClocks(uint32_t cpu_mhz) {
     checked = now;
     bool mode = Docked();
     if (cpu_mhz == cpu && mode == docked && !reset) return;
+    bool was = cpu != 0;
     cpu = cpu_mhz;
     docked = mode;
+    if (!cpu_mhz) {
+        // the system's clocks: once put back when the port had set its own, else left as they are
+        if (was && g_clocks_set) SetClocks(kCpuOfficial, docked);
+        static bool said = false;
+        if (!said) {
+            said = true;
+            LOGR("clocks: left to the system (cpu_clock 0): CPU %u MHz, GPU %u MHz, memory %u MHz",
+                 ClockRate(PcvModuleId_CpuBus) / 1000000, ClockRate(PcvModuleId_GPU) / 1000000,
+                 ClockRate(PcvModuleId_EMC) / 1000000);
+        }
+        return;
+    }
+    g_clocks_set = true;
     SetClocks(cpu_mhz * 1000000, docked);
 }
 
 namespace {
 // what the homebrew menu after the game gets: the system's own clocks for the mode
 void RestoreClocks() {
+    if (!g_clocks_set) return;  // an overclocking tool's clocks stay
     bool docked = Docked();
     SetClock(PcvModuleId_CpuBus, kCpuOfficial);
     SetClock(PcvModuleId_GPU, docked ? kGpuDocked : kGpuHandheldLow);

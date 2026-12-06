@@ -184,12 +184,13 @@ recompiles `Offline.xbe` itself; the relaunch into a mission runs the `scpt` exe
 keyboard plays as in Chaos Theory's port, the mouse turns the view.
 
 ## Clocks and overclocking
-The port runs the Switch at Nintendo's official clocks for games (CPU 1020 MHz, GPU 384 MHz handheld or 768 MHz
-docked, memory 1331 or 1600 MHz) and sets them again after docking, the HOME menu and sleep. Pandora Tomorrow is bound
-by the CPU (the game's own thread), so the **CPU clock** in RECOMP OPTIONS (`cpu_clock = 1785` in `scpt.toml`, the official
-boost clock, at the cost of battery) helps the frame rate most. Overclocking beyond that is left to your own tools,
-such as [sys-clk](https://github.com/retronx-team/sys-clk) or Horizon OC. For Double Agent these handheld values were
-tested and recommended: CPU 1428, GPU 460, memory 1600 MHz.
+By default the port leaves the clocks alone (`cpu_clock = 0`, CPU CLOCK "SYSTEM" in RECOMP OPTIONS): the system's
+clocks for games, or your overclocking tool's, such as [sys-clk](https://github.com/retronx-team/sys-clk) or Horizon OC.
+Pandora Tomorrow is bound by the CPU (the game's own thread), so a higher **CPU clock** helps the frame rate most. Without
+a tool you can pick one in RECOMP OPTIONS (`cpu_clock = 1020` to `1785` in `scpt.toml`, 1785 being the official boost
+clock, at the cost of battery): the port then sets the CPU to it and the GPU (384 MHz handheld, 768 MHz docked) and
+memory (1331 or 1600 MHz) to Nintendo's official clocks, again after docking, the HOME menu and sleep. For Double Agent
+these handheld values were tested and recommended: CPU 1428, GPU 460, memory 1600 MHz.
 
 ## Credits
 The recompilation approach, the Xbox kernel and XDK reimplementation and the renderer come from the
