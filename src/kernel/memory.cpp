@@ -102,6 +102,27 @@ bool Commit(uint32_t va, uint32_t size) {
     }
 #endif
     for (uint64_t p = first; p < end; p += kPage) g_committed[size_t(p >> 12)] = 1;
+    // A little memory past every commit as well: on the console the next allocation lies there, so a title that writes
+    // a little past its buffer only touches memory. Pandora Tomorrow's Bink decoder writes one 640 byte row past a
+    // video plane; when the plane ended on the last committed page (the Switch maps 2 MB at a time), the next mission's
+    // news video crashed at that boundary.
+    constexpr uint32_t kOverrun = 0x4000;
+    uint64_t past = std::min<uint64_t>(end + kOverrun, kUserHigh);
+    if (end < past && !InPhysical(uint32_t(end))) {
+        bool missing = false;
+        for (uint64_t p = end; p < past; p += kPage) missing |= !g_committed[size_t(p >> 12)];
+        if (missing) {
+#ifdef _WIN32
+            bool ok = VirtualAlloc(g_base + end, size_t(past - end), MEM_COMMIT, PAGE_READWRITE) != nullptr;
+#elif defined(SCPT_SWITCH)
+            bool ok = port::CommitGuest(uint32_t(end), uint32_t(past - end));
+#else
+            bool ok = mprotect(g_base + end, size_t(past - end), PROT_READ | PROT_WRITE) == 0;
+#endif
+            if (ok)
+                for (uint64_t p = end; p < past; p += kPage) g_committed[size_t(p >> 12)] = 1;
+        }
+    }
     return true;
 }
 
