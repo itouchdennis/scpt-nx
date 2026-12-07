@@ -3,10 +3,10 @@
 
 cmake_minimum_required(VERSION 3.25)
 if(WIN32)
-    project(scpt VERSION 0.4.0 LANGUAGES C CXX RC)
+    project(scpt VERSION 0.4.1 LANGUAGES C CXX RC)
 else()
     # Linux and Nintendo Switch: cmake/portable.cmake
-    project(scpt VERSION 0.4.0 LANGUAGES C CXX)
+    project(scpt VERSION 0.4.1 LANGUAGES C CXX)
 endif()
 
 set(CMAKE_CXX_STANDARD 20)

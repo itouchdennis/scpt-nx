@@ -5,6 +5,11 @@ yourself, from your own copy of the game ([docs/HOW_TO_BUILD.md](docs/HOW_TO_BUI
 scpt-nx starts from [scct-nx](https://github.com/itouchdennis/scct-nx) v0.3.0, which starts from
 [scda-nx](https://github.com/itouchdennis/scda-nx) v0.4.9; their changelogs have the history of the shared code. The
 entries below v0.3.4 are scct-nx's.
+## v0.4.1
+- No crash in the news video after the TV station (before the last mission). The game's video decoder writes a
+  little past the end of a picture buffer; on the Xbox the next allocation lies there, in the port nothing did, and
+  depending on where the buffer landed the game crashed. Every allocation now has a little memory behind it.
+
 ## v0.4.0
 - The searchlights' beams show (the Embassy, part 2: "stay in the light"). Each searchlight has a shadow map the game
   makes by reading a depth map as colour and back as depth at the same address; the renderer now reinterprets such
