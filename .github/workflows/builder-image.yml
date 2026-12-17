@@ -18,6 +18,12 @@ on:
       - CMakeLists.txt
       - .dockerignore
       - .github/workflows/builder-image.yml
+  # GitHub has never started this repository's workflows on a push (the events arrive, no run follows), so the image
+  # fell behind the releases: every hour the image is built when main has none of its own yet, and each release
+  # builds it (release.yml calls this file)
+  schedule:
+    - cron: '23 * * * *'
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -25,7 +31,28 @@ permissions:
   packages: write
 
 jobs:
+  # the hourly run builds only when main's commit has no image yet (the image is tagged with its commit)
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: check
+        run: |
+          if [ "${{ github.event_name }}" != schedule ]; then echo "build=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if docker buildx imagetools inspect "ghcr.io/itouchdennis/scpt-nx-builder:${{ github.sha }}" > /dev/null 2>&1; then
+              echo "the image of ${{ github.sha }} is there already"; echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+              echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
   image:
+    needs: check
+    if: needs.check.outputs.build == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:
