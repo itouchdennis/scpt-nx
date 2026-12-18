@@ -161,6 +161,7 @@ constexpr VkFormat kColourFormat = VK_FORMAT_B8G8R8A8_UNORM;  // guest memory's 
 const char* const kAliasHlsl = R"(
 cbuffer B : register(b1) { float4 p0; float4 p1; };
 Texture2D img : register(t0);
+Texture2D<uint> sten : register(t1);
 struct O { float4 p : SV_Position; };
 O vs(uint id : SV_VertexID) {
     O o;
@@ -179,6 +180,13 @@ float4 tocolour(O i) : SV_Target {
     if (!source(i.p, at)) return 0;
     uint v = uint(round(saturate(img.Load(int3(at, 0)).r) * 16777215.0));
     return float4(((v >> 8) & 255) / 255.0, (v & 255) / 255.0, 0, (v >> 16) / 255.0);
+}
+// the screen's depth buffer as night vision and the glow mask read it: the stencil in blue, the depth bytes 0 (the
+// console's W-buffer is linear in distance, the host's z / w is not; near everywhere keeps night vision sharp)
+float4 toscreen(O i) : SV_Target {
+    int2 at;
+    if (!source(i.p, at)) return 0;
+    return float4(0, 0, sten.Load(int3(at, 0)).r / 255.0, 0);
 }
 float todepth(O i) : SV_Depth {
     int2 at;
@@ -447,7 +455,7 @@ private:
         t->wseq = ++wseq_;
         t->cpu_epoch = DirtyEpochNow();
     }
-    Target* AliasTarget(const TextureDesc& d, const FormatInfo& fi, Target& src);
+    Target* AliasTarget(const TextureDesc& d, const FormatInfo& fi, Target& src, bool screen = false);
     // SMAA's blend of the frame t holds, null when it cannot run (its shaders failed)
     const vk::Image* Smaa(const Target& t);
     bool EnsureSmaa(uint32_t w, uint32_t h);
@@ -587,7 +595,7 @@ private:
     Assembled asm_;
 
     Resolved blit_vs_, blit_ps_;
-    Resolved alias_vs_, alias_colour_ps_, alias_depth_ps_;
+    Resolved alias_vs_, alias_colour_ps_, alias_depth_ps_, alias_screen_ps_;
     // the overlay: its shaders, its font, and a frame's vertices, indices and transform in the ring
     Resolved ui_vs_, ui_ps_;
     vk::Image ui_font_;
@@ -1346,7 +1354,8 @@ void VkBackend::CreateBlit() {
     Request(alias_vs_, kAliasHlsl, vk::Stage::Vertex, "vs");
     Request(alias_colour_ps_, kAliasHlsl, vk::Stage::Pixel, "tocolour");
     Request(alias_depth_ps_, kAliasHlsl, vk::Stage::Pixel, "todepth");
-    Await({&alias_vs_, &alias_colour_ps_, &alias_depth_ps_});
+    Request(alias_screen_ps_, kAliasHlsl, vk::Stage::Pixel, "toscreen");
+    Await({&alias_vs_, &alias_colour_ps_, &alias_depth_ps_, &alias_screen_ps_});
     if (!alias_vs_.obj || !alias_colour_ps_.obj || !alias_depth_ps_.obj) LOGE("vk: the colour/depth alias passes did not compile");
     Request(ui_vs_, kUiHlsl, vk::Stage::Vertex, "vs");
     Request(ui_ps_, kUiHlsl, vk::Stage::Pixel, "psmain");
@@ -1532,8 +1541,10 @@ void VkBackend::DrawPostDepth(const vk::Image& out, uint32_t w, uint32_t h, cons
 
 // the surface d samples (fi its format) as the other kind of target src holds, the bytes reinterpreted (kAliasHlsl):
 // kept per address, kind and size, made again when src was written since
-Target* VkBackend::AliasTarget(const TextureDesc& d, const FormatInfo& fi, Target& src) {
-    if (!alias_vs_.obj || !(fi.depth ? alias_depth_ps_.obj : alias_colour_ps_.obj)) return nullptr;
+Target* VkBackend::AliasTarget(const TextureDesc& d, const FormatInfo& fi, Target& src, bool screen) {
+    const Resolved& colour_ps = screen ? alias_screen_ps_ : alias_colour_ps_;
+    if (!alias_vs_.obj || !(fi.depth ? alias_depth_ps_.obj : colour_ps.obj)) return nullptr;
+    if (screen && !src.img.stencil) return nullptr;
     uint64_t key = (uint64_t(d.data) << 32) ^ (uint64_t(d.width) << 16) ^ d.height ^ (fi.depth ? 1ull << 63 : 0);
     Alias& a = aliases_[key];
     Target& t = a.t;
@@ -1563,7 +1574,8 @@ Target* VkBackend::AliasTarget(const TextureDesc& d, const FormatInfo& fi, Targe
                             float(t.w) / float(t.gw),
                             float(t.h) / float(t.gh)};
         if (fi.depth) DrawPostDepth(t.img, t.w, t.h, alias_vs_, alias_depth_ps_, p, sizeof(p), src.img.view);
-        else DrawPost(t.img, t.w, t.h, false, alias_vs_, alias_colour_ps_, p, sizeof(p), {src.img.view});
+        else if (screen) DrawPost(t.img, t.w, t.h, false, alias_vs_, colour_ps, p, sizeof(p), {src.img.view, src.img.stencil});
+        else DrawPost(t.img, t.w, t.h, false, alias_vs_, colour_ps, p, sizeof(p), {src.img.view});
         t.wseq = src.wseq;
     }
     return &t;
@@ -1924,15 +1936,16 @@ VkImageView VkBackend::BindTexture(const State& s, int stage, DrawTextures& stag
         // the bytes last drawn as the other kind (a depth map sampled as colour, a colour target as a depth map)
         if (d.linear && fi.bits == 32 && !(fi.depth && ShadowDepthKind(d.format) == 2)) {
             auto oit = targets_.find(TargetKey(d.data, !fi.depth));
-            // (not the screen's depth buffer read as colour: night vision does that and wants the W-buffered depth
-            // the console keeps, linear in the view's distance; the host keeps z / w, near 1 everywhere, which blurred
-            // the whole picture. It reads guest memory as before.)
+            // (the screen's depth buffer read as colour is night vision's and the glow mask's: they want the W-buffered
+            // depth the console keeps, linear in the view's distance; the host keeps z / w, near 1 everywhere, which
+            // blurred the whole picture. Its own alias keeps the stencil and zeroes the depth (toscreen); guest memory
+            // there held whatever the CPU last left, the loading screen's text over night vision.)
             bool screen_depth = !fi.depth && oit != targets_.end() && oit->second.gw == guest_w_ && oit->second.gh == guest_h_;
             // (nor bytes the CPU wrote after the GPU drew there: the end-of-mission picture over a shadow map)
             bool cpu_newer = oit != targets_.end() && DirtyEpoch(d.data) > oit->second.cpu_epoch;
-            if (oit != targets_.end() && oit->second.wseq && (!same || oit->second.wseq > same->wseq) && !screen_depth &&
-                !cpu_newer)
-                if (Target* a = AliasTarget(d, fi, oit->second)) return BindTargetTexture(s, stage, d, *a, stages);
+            if (oit != targets_.end() && oit->second.wseq && (!same || oit->second.wseq > same->wseq) && !cpu_newer)
+                if (Target* a = AliasTarget(d, fi, oit->second, screen_depth))
+                    return BindTargetTexture(s, stage, d, *a, stages);
         }
         if (same) return BindTargetTexture(s, stage, d, *same, stages);
     }

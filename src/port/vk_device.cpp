@@ -485,11 +485,17 @@ bool Device::CreateImage(Image& img, VkFormat fmt, uint32_t w, uint32_t h, uint3
         vi.subresourceRange = {img.aspect, 0, 1, 0, 1};
         fn.vkCreateImageView(dev, &vi, nullptr, &img.attach);
     }
+    if (depth && HasStencil(fmt) && (usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) {
+        vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        vi.subresourceRange = {VK_IMAGE_ASPECT_STENCIL_BIT, 0, 1, 0, 1};
+        fn.vkCreateImageView(dev, &vi, nullptr, &img.stencil);
+    }
     return true;
 }
 
 void Device::DestroyImage(Image& img) {
     if (img.attach) fn.vkDestroyImageView(dev, img.attach, nullptr);
+    if (img.stencil) fn.vkDestroyImageView(dev, img.stencil, nullptr);
     if (img.view) fn.vkDestroyImageView(dev, img.view, nullptr);
     if (img.image) fn.vkDestroyImage(dev, img.image, nullptr);
     Free(img.mem);

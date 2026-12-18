@@ -148,6 +148,7 @@ struct Image {
     VkImage image = VK_NULL_HANDLE;
     VkImageView view = VK_NULL_HANDLE;    // the whole image as shaders sample it (the depth aspect of a depth image)
     VkImageView attach = VK_NULL_HANDLE;  // level 0 as a render target
+    VkImageView stencil = VK_NULL_HANDLE; // level 0's stencil aspect as shaders sample it (a uint texture)
     Memory mem;
     VkFormat format = VK_FORMAT_UNDEFINED;
     uint32_t w = 0, h = 0, d = 1, layers = 1, levels = 1;
