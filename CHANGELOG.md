@@ -5,6 +5,11 @@ yourself, from your own copy of the game ([docs/HOW_TO_BUILD.md](docs/HOW_TO_BUI
 scpt-nx starts from [scct-nx](https://github.com/itouchdennis/scct-nx) v0.3.0, which starts from
 [scda-nx](https://github.com/itouchdennis/scda-nx) v0.4.9; their changelogs have the history of the shared code. The
 entries below v0.3.4 are scct-nx's.
+## v0.4.2
+- Night vision no longer shows a blurred picture with text over the game. It reads the screen's depth buffer as a
+  picture; the port read old memory there instead, which still held the loading screen. It now gets the real
+  buffer (its stencil, which the glow uses too), with the depth kept "near" so night vision stays sharp.
+
 ## v0.4.1
 - No crash in the news video after the TV station (before the last mission). The game's video decoder writes a
   little past the end of a picture buffer; on the Xbox the next allocation lies there, in the port nothing did, and
