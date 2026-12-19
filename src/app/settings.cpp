@@ -127,6 +127,7 @@ void Load() {
     s.brightness = std::min(t["brightness"].value_or(s.brightness), 100u);
     s.contrast = std::min(t["contrast"].value_or(s.contrast), 100u);
     s.fps_counter = t["fps_counter"].value_or(s.fps_counter);
+    s.show_position = t["show_position"].value_or(s.show_position);
     s.fmv_scale = std::min(t["fmv_scale"].value_or(s.fmv_scale), 1u);
     s.colour_blind = std::min(t["colour_blind"].value_or(s.colour_blind), 3u);
     s.vsync = t["vsync"].value_or(s.vsync);
@@ -236,6 +237,7 @@ toml::table Table() {
                   {"brightness", int64_t(s.brightness)},
                   {"contrast", int64_t(s.contrast)},
                   {"fps_counter", s.fps_counter},
+                  {"show_position", s.show_position},
                   {"fmv_scale", int64_t(s.fmv_scale)},
                   {"colour_blind", int64_t(s.colour_blind)},
                   {"vsync", s.vsync},

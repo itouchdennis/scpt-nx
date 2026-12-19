@@ -164,6 +164,9 @@ once from then on.
 
 Logging is off by default. To write the full log (and `boot.txt`) to `sdmc:/switch/scpt/logs/`, for a bug report
 for example, add `logging = true` to `sdmc:/switch/scpt/scpt.toml`. A crash still writes `crash.txt` either way.
+The log also notes Sam's position and view every few seconds while he moves. For a graphics bug, add
+`show_position = true` as well (near the top of the file, above `[controller]`): the map, Sam's position and the camera
+angles then show under the FPS counter, so every screenshot tells where it was taken.
 
 ### Settings
 The port's settings are in the game's own menu: pause a mission (Start) and choose **RECOMP OPTIONS** in the GAME

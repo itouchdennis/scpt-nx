@@ -9,9 +9,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <fstream>
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <chrono>
 #include <deque>
 #include <mutex>
@@ -19,6 +21,7 @@
 #include <string>
 #include <vector>
 
+#include "app/app.h"
 #include "core/log.h"
 #include "gpu/backend.h"
 #include "scpt/scpt.h"
@@ -440,9 +443,50 @@ void AutoExec() {
     LOGI("console: %s for the controller %08X in %s", file, pc, map.c_str());
 }
 
+// Sam's place in the log every few seconds while he moves, with the clock time: a screenshot's time (the album names
+// it) finds the spot to reproduce a report at with !tp / !rot. show_position = true in scpt.toml also shows it under
+// the FPS counter, in every screenshot
+void LogWhere() {
+    using clock = std::chrono::steady_clock;
+    static clock::time_point next{}, next_log{};
+    static float last[5] = {1e30f, 0, 0, 0, 0};
+    clock::time_point now = clock::now();
+    if (now < next) return;
+    next = now + std::chrono::milliseconds(250);
+    uint32_t pc = PlayerController();
+    if (!pc) return;
+    uint32_t pawn_off = ue::PropertyOffset(ue::ObjectClass(pc), "Pawn");
+    uint32_t pawn = pawn_off != ~0u ? R32(pc + pawn_off) : 0;
+    if (!pawn || !ue::Valid(pawn)) return;
+    uint32_t loc = ue::PropertyOffset(ue::ObjectClass(pawn), "Location");
+    uint32_t rot = ue::PropertyOffset(ue::ObjectClass(pc), "Rotation");
+    if (loc == ~0u || rot == ~0u) return;
+    float p[5] = {F32(pawn + loc), F32(pawn + loc + 4), F32(pawn + loc + 8), float(int32_t(R32(pc + rot))),
+                  float(int32_t(R32(pc + rot + 4)) & 0xFFFF)};
+    std::string map;
+    for (uint32_t o = pc; o && ue::Valid(o); o = R32(o + ue::kOuter)) map = std::string(ue::NameText(ue::ObjectName(o)));
+    if (app::Get().show_position) {
+        char line[160];
+        std::snprintf(line, sizeof line, "%s  X %.0f  Y %.0f  Z %.0f  PITCH %.0f  YAW %.0f", map.c_str(), p[0], p[1], p[2],
+                      p[3], p[4]);
+        std::lock_guard lock(app::g_debug_mu);
+        app::g_debug_text = line;
+    }
+    float moved = std::abs(p[0] - last[0]) + std::abs(p[1] - last[1]) + std::abs(p[2] - last[2]);
+    if (now < next_log || (moved < 16 && std::abs(p[3] - last[3]) < 1000 && std::abs(p[4] - last[4]) < 1000)) return;
+    next_log = now + std::chrono::seconds(2);
+    std::copy(p, p + 5, last);
+    std::time_t t = std::time(nullptr);
+    char hms[16] = "?";
+    if (std::tm* lt = std::localtime(&t)) std::strftime(hms, sizeof(hms), "%H:%M:%S", lt);
+    LOGI("where: %s %s: Sam at %.0f %.0f %.0f, view pitch %.0f yaw %.0f (!tp %.0f %.0f %.0f / !rot %.0f %.0f)", hms,
+         map.c_str(), p[0], p[1], p[2], p[3], p[4], p[0], p[1], p[2], p[3], p[4]);
+}
+
 void ConsoleTick(X86Context& ctx) {
     ReadScript();
     AutoExec();
+    LogWhere();
     // the script: commands at their turn, pad steps until their time is up
     for (;;) {
         Step st;

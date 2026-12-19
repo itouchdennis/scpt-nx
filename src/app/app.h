@@ -48,6 +48,7 @@ struct Settings {
     uint32_t brightness = 50;        // 0 to 100 as SCCT PC's sliders, 50 each leaves the picture alone
     uint32_t contrast = 50;
     bool fps_counter = false;
+    bool show_position = false;      // debug (scpt.toml only): Sam's place and view under the FPS counter
     uint32_t fmv_scale = 0;          // full screen movies on a wider screen: 0 fill it, 1 in a 4:3 frame
     uint32_t colour_blind = 0;       // 0 off, 1 protanopia, 2 deuteranopia, 3 tritanopia
     bool vsync = true;
@@ -200,6 +201,9 @@ void DrawUi();
 inline std::atomic<bool> g_hdr_display{false};
 // frames shown a second, from the renderer
 inline std::atomic<float> g_fps{0};
+// show_position's line: the game's code writes it, the overlay draws it
+inline std::mutex g_debug_mu;
+inline std::string g_debug_text;
 // the frame rate in the game's font, from the image's Magma frame hook
 void DrawFps(X86Context& ctx);
 // "XBE Recomp V<kVersion>" bottom right, from the game mode page draw

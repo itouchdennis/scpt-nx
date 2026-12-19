@@ -77,6 +77,8 @@ scda-nx (Double Agent) in `sdmc:/switch/scda/`: all of them can be on the same c
 - **Logs for a bug report:** add `logging = true` to `sdmc:/switch/scpt/scpt.toml`; the log is written to
   `sdmc:/switch/scpt/logs/`. `profiling = true` writes performance measurements instead (frame time, threads,
   where the time goes) without the full log.
+- **Where a screenshot was taken:** `show_position = true` in `scpt.toml` (above `[controller]`) shows the map, Sam's
+  position and the camera angles under the FPS counter; the log notes them every few seconds while Sam moves.
 - **Clocks:** the port runs Nintendo's official clocks. The game is bound by the CPU: the settings' CPU clock 1785
   (boost) helps most; overclocking beyond is up to tools such as sys-clk (see the README).
 - **Game code optimization:** `-O3` by default. `SCPT_CODE_OPT=-O2` before the script builds it as before, for

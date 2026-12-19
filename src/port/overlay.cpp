@@ -104,6 +104,21 @@ void DrawFps() {
     dl->AddText(at, IM_COL32(255, 255, 255, 255), text);
 }
 
+// show_position: the game's line (Sam's place and view) under the FPS counter's place
+void DrawPosition() {
+    std::string text;
+    {
+        std::lock_guard lock(app::g_debug_mu);
+        text = app::g_debug_text;
+    }
+    if (text.empty()) return;
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    float em = ImGui::GetFontSize();
+    ImVec2 at(em * 0.6f, em * 1.6f);
+    dl->AddText(ImVec2(at.x + 1, at.y + 1), IM_COL32(0, 0, 0, 255), text.c_str());
+    dl->AddText(at, IM_COL32(255, 255, 255, 255), text.c_str());
+}
+
 }  // namespace
 
 void OverlayInit() {
@@ -159,12 +174,13 @@ ImDrawData* OverlayFrame(uint32_t width, uint32_t height) {
     }
     g_was_open = open;
     bool fps = kOverlayFps && app::Get().fps_counter;
+    bool where = app::Get().show_position;
     std::vector<std::pair<ImGuiKey, bool>> keys;
     {
         std::lock_guard keys_lock(g_keys_mu);
         keys.swap(g_keys);
     }
-    if (!open && !fps) return nullptr;
+    if (!open && !fps && !where) return nullptr;
     auto now = std::chrono::steady_clock::now();
     io.DeltaTime = std::clamp(std::chrono::duration<float>(now - g_then).count(), 1e-4f, 0.1f);
     g_then = now;
@@ -174,6 +190,7 @@ ImDrawData* OverlayFrame(uint32_t width, uint32_t height) {
     ImGui::NewFrame();
     app::DrawUi();
     if (fps) DrawFps();
+    if (where) DrawPosition();
     ImGui::Render();
     return ImGui::GetDrawData();
 }
