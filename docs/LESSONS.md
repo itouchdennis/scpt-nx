@@ -54,6 +54,9 @@ Adressen und Offsets (wie unten) sind eigene Analyse und ok.
 - **Ursache:** Asynchrone Pipeline-Builds. Der Draw wurde übersprungen, bis der Shader fertig war.
 - **Fix:** `shader_wait_ms = 50`. Bis zu 50 ms auf den Build warten statt den Draw zu verwerfen (`AwaitBudget`).
   Kurzes Ruckeln am Anfang ist normal, weil der Shader-Cache sich aufbaut.
+- **Nachtrag (v0.4.4):** 50 ms pro Frame reichten nicht: bei neuem Spiel oder Relaunch kommen mehrere Builds auf
+  einmal, Sam blinkte trotzdem. Jetzt wartet der Draw, bis der Shader fertig ist (max. 3 s gegen hängende Builds);
+  `shader_wait_ms = 0` überspringt wie früher. Lehre: lieber ruckeln als flackern.
 
 ### Visibility-Tests
 - Liefen über Occlusion Queries, das war ok. Nicht durch Konstanten ersetzen, sonst verschwinden Lens Flares und Licht.

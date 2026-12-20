@@ -75,8 +75,8 @@ struct Settings {
     // shadows in Pandora Tomorrow flickered light by the view; false for 24 again; scpt.toml only
     bool depth32 = true;
     bool async_shaders = true;       // a draw whose pipeline needs compiling is skipped until the build threads have it; scpt.toml only
-    uint32_t shader_wait_ms = 50;    // with async_shaders: per frame, how long draws wait for their builds before one is
-                                     // skipped (a character vanished for a frame or two); scpt.toml only
+    uint32_t shader_wait_ms = 50;    // with async_shaders: 0 skips draws whose shaders are still building (they blink
+                                     // in a moment later); any other value has them wait (a short stutter); scpt.toml only
     bool custom_textures = true;     // images in textures\replacement\ beside the exe replace the game's
     bool dump_textures = false;      // each texture once into textures\dumps\ beside the exe
     uint32_t texture_dump_format = 0;  // 0 PNG, 1 DDS

@@ -158,9 +158,9 @@ Copy `scpt.nro` to `sdmc:/switch/scpt/` and the whole extracted disc to `sdmc:/s
 `Offline.xbe`; the launcher `default.xbe` starts it, and the port relaunches it for each mission), then start it from
 hbmenu with title takeover (hold R while starting a game); applet mode leaves too little memory.
 
-On the first start the shaders are built while you play: a draw waits up to 50 ms a frame for its shader
-(`shader_wait_ms` in `scpt.toml`), then appears a moment later. They are kept on the SD card (`shaders.vkb`) and load at
-once from then on.
+On the first start the shaders are built while you play: a draw waits for its shader, so the game stutters for a
+moment where something new appears (`shader_wait_ms = 0` in `scpt.toml` skips such draws instead: no stutter, but
+things blink in a moment later). They are kept on the SD card (`shaders.vkb`) and load at once from then on.
 
 Logging is off by default. To write the full log (and `boot.txt`) to `sdmc:/switch/scpt/logs/`, for a bug report
 for example, add `logging = true` to `sdmc:/switch/scpt/scpt.toml`. A crash still writes `crash.txt` either way.

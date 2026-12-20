@@ -6,8 +6,8 @@
 // Shaders are shader objects (VK_EXT_shader_object): each one compiles on its own, every state is set as the draw
 // needs it, so a draw never waits on a pipeline. A shader compiled once is kept as the driver's binary in
 // shaders.vkb beside the log: the next run, and the next image after a relaunch, makes it from there in a moment,
-// on the build threads before a draw asks for it. A shader not kept yet compiles there too while its draws are
-// skipped (async_shaders, as d3d12.cpp).
+// on the build threads before a draw asks for it. A shader not kept yet compiles there too while its draws wait
+// for it (AwaitBudget: a short stutter rather than a blinking character).
 //
 // The viewport's height is negative: D3D's clip space and its windings as they are, row 0 of every target the top.
 // All images stay in the GENERAL layout; render passes, copies and uploads are ordered by a barrier between them.
@@ -1384,13 +1384,15 @@ void VkBackend::Await(std::initializer_list<Resolved*> shaders) {
     }
 }
 
-// a draw's shaders still building: waited for while this frame's wait budget (shader_wait_ms) lasts, true when both
-// are there then. A compile takes a few frames; skipping the draw meanwhile made characters blink out.
+// a draw's shaders still building: waited for until they are there (a short stutter), true then. A compile takes a
+// few frames; skipping the draw meanwhile made characters blink out, and a wait budget a frame (50 ms) still let Sam
+// blink when a new game or a relaunch built several at once. shader_wait_ms = 0 skips such draws as before; a build
+// that hangs is given up after kMaxWait.
 bool VkBackend::AwaitBudget(Resolved* vs, Resolved* ps) {
     using namespace std::chrono;
-    auto budget = milliseconds(app::Get().shader_wait_ms) - nanoseconds(frame_wait_ns_);
-    if (budget <= nanoseconds(0)) return false;
-    auto start = steady_clock::now(), until = start + budget;
+    constexpr milliseconds kMaxWait{3000};
+    if (app::Get().shader_wait_ms == 0) return false;
+    auto start = steady_clock::now(), until = start + kMaxWait;
     for (Resolved* r : {vs, ps}) {
         if (r->obj || !r->hash) continue;
         std::unique_lock lock(build_lock_);
