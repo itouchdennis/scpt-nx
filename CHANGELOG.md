@@ -5,6 +5,11 @@ yourself, from your own copy of the game ([docs/HOW_TO_BUILD.md](docs/HOW_TO_BUI
 scpt-nx starts from [scct-nx](https://github.com/itouchdennis/scct-nx) v0.3.0, which starts from
 [scda-nx](https://github.com/itouchdennis/scda-nx) v0.4.9; their changelogs have the history of the shared code. The
 entries below v0.3.4 are scct-nx's.
+## v0.4.4
+- Sam no longer blinks when a new game starts or a mission loads. A draw whose shader is still being built now waits
+  for it (a short stutter the first time something new appears) instead of being left out for a few frames.
+  `shader_wait_ms = 0` in `scpt.toml` brings the old behaviour back (no stutter, things blink in a moment later).
+
 ## v0.4.3
 - Help for bug reports: the log notes the map, Sam's position and the camera angles every few seconds while he moves,
   and `show_position = true` in `scpt.toml` (near the top, above `[controller]`) shows them under the FPS counter, so a
