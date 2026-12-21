@@ -23,10 +23,12 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <initializer_list>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -344,13 +346,40 @@ struct Resolved {
     uint64_t hash = 0;  // 0: the HLSL did not come out
     VkShaderEXT obj = VK_NULL_HANDLE;
     const int8_t* locations = nullptr;
+    // a vertex shader: the constants it reads, c[first] up to c[end]
+    uint8_t vsc_first = 0, vsc_end = 0;
+    bool attrs = false;  // and DrawConstants::attr, the registers without a stream
 };
 
+constexpr uint32_t kVscCount = uint32_t(std::tuple_size_v<decltype(State::vsc)>);
+
+// the constants a vertex shader's HLSL reads, from its text: all of them where an address register picks one
+void ConstantSpan(const std::string& hlsl, Resolved& r) {
+    uint32_t first = kVscCount, end = 0;
+    for (size_t at = hlsl.find(" main("); (at = hlsl.find("c[", at)) != std::string::npos; at += 2) {
+        if (at && (std::isalnum(uint8_t(hlsl[at - 1])) || hlsl[at - 1] == '_')) continue;  // pc[
+        char* stop = nullptr;
+        unsigned long reg = std::strtoul(hlsl.c_str() + at + 2, &stop, 10);
+        if (stop == hlsl.c_str() + at + 2 || *stop != ']' || reg >= kVscCount) {
+            first = 0;
+            end = kVscCount;
+            break;
+        }
+        first = std::min(first, uint32_t(reg));
+        end = std::max(end, uint32_t(reg) + 1);
+    }
+    size_t body = hlsl.find(" main(");
+    r.attrs = body != std::string::npos && hlsl.find("attr[", body) != std::string::npos;
+    r.vsc_first = uint8_t(end ? first : 0);
+    r.vsc_end = uint8_t(end);
+}
+
 // streaming memory for vertices, indices, constants and uploads: one host visible buffer in kSegments parts, each
-// waited for before it is written again
-constexpr uint32_t kSegments = 4;
+// waited for before it is written again. It has to hold the frames the GPU may be behind and the one being recorded,
+// or the render thread waits for the GPU in the middle of a frame
+constexpr uint32_t kSegments = 8;
 #ifdef SCPT_SWITCH
-constexpr size_t kRingSize = 32u << 20;
+constexpr size_t kRingSize = 64u << 20;
 constexpr int kBuildThreads = 2;
 #else
 constexpr size_t kRingSize = 64u << 20;
@@ -578,6 +607,8 @@ private:
     uint64_t wseq_ = 0;
     std::unordered_map<uint32_t, Tex> textures_;
     std::unordered_map<uint64_t, VkSampler> samplers_;
+    VkSampler last_sampler_[4] = {};  // by stage, in front of the map
+    SamplerDesc last_sampler_desc_[4];
     vk::Image dummy_[4];  // by TexKind: what an empty stage samples
 
     // shaders: the render thread's keys, then the builds every thread shares
@@ -661,18 +692,35 @@ private:
     // where the render thread's time goes, by phase, logged with the frame rate
     enum Phase { kAssemble, kTextures, kTexUpload, kShaders, kBuildWait, kConstants, kStages, kState, kVertices,
                  kDraw, kRingWait, kClear, kCopy, kSync, kPresent, kSwap, kTargets, kKeys, kDrawAll, kPhases };
-    uint64_t phase_ns_[kPhases] = {};
+    uint64_t phase_ticks_[kPhases] = {};
     uint64_t tex_uploads_ = 0, tex_upload_bytes_ = 0;
     std::atomic<uint64_t> compiles_{0};
+    // read some thirty times a draw: the counter itself on the Switch, where steady_clock goes through the C library
+    static uint64_t Ticks() {
+#ifdef SCPT_SWITCH
+        uint64_t t;
+        __asm__ volatile("mrs %0, cntpct_el0" : "=r"(t));
+        return t;
+#else
+        return uint64_t(std::chrono::steady_clock::now().time_since_epoch().count());
+#endif
+    }
+    static double TicksToMs(uint64_t t) {
+#ifdef SCPT_SWITCH
+        uint64_t hz;
+        __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(hz));
+        return double(t) * 1e3 / double(hz);
+#else
+        using P = std::chrono::steady_clock::period;
+        return double(t) * 1e3 * double(P::num) / double(P::den);
+#endif
+    }
     struct Timed {
         uint64_t& into;
-        std::chrono::steady_clock::time_point t = std::chrono::steady_clock::now();
-        ~Timed() {
-            into += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t)
-                                 .count());
-        }
+        uint64_t t = Ticks();
+        ~Timed() { into += Ticks() - t; }
     };
-    Timed Time(Phase p) { return Timed{phase_ns_[p]}; }
+    Timed Time(Phase p) { return Timed{phase_ticks_[p]}; }
 };
 
 bool VkBackend::Init(uint32_t width, uint32_t height) {
@@ -1264,6 +1312,7 @@ const Resolved& VkBackend::Shader(uint64_t key, vk::Stage stage, const std::stri
     if (it == keys_.end()) {
         it = keys_.emplace(key, Resolved{}).first;
         std::string hlsl = gen(arg);
+        if (stage == vk::Stage::Vertex) ConstantSpan(hlsl, it->second);
         if (!hlsl.empty()) Request(it->second, std::move(hlsl), stage, "main");
     } else if (!it->second.obj && it->second.hash && !Lookup(it->second)) {
         // its kept binary was refused: the next draw makes the HLSL again for a build
@@ -2636,11 +2685,22 @@ void VkBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t cou
     GuestSize size;
     SurfaceSize(bound_rt_ ? s.rt : s.zs, size.w, size.h);
     Alloc vc, dc;
+    // the vertex constants the shader reads go up alone, bound as if the ones before them were there too; and the
+    // fixed function's part of the draw's constants only for a shader without a program (or one that reads attr, which
+    // is behind that part)
+    const size_t vsc_bytes = std::max<size_t>(vs->vsc_end, 1) * sizeof(s.vsc[0]);
+    size_t vsc_skip = vs->vsc_first * sizeof(s.vsc[0]) & ~size_t(ubo_align_ - 1);
+    const size_t dc_bytes = sh.prog && !vs->attrs ? offsetof(DrawConstants, wv) : sizeof(DrawConstants);
     {
         auto timed = Time(kConstants);
-        vc = Upload(sizeof(s.vsc), size_t(ubo_align_));
-        std::memcpy(vc.cpu, s.vsc.data(), sizeof(s.vsc));
-        DrawConstants c{};
+        vc = Upload(vsc_bytes - vsc_skip, size_t(ubo_align_));
+        if (vc.off < vsc_skip) {  // at the ring's start there is nothing before them
+            vsc_skip = 0;
+            vc = Upload(vsc_bytes, size_t(ubo_align_));
+        }
+        std::memcpy(vc.cpu, reinterpret_cast<const uint8_t*>(s.vsc.data()) + vsc_skip, vsc_bytes - vsc_skip);
+        DrawConstants c;
+        std::memset(&c, 0, dc_bytes);
         FillSurfaceConstants(s, size, c);
         FillCombinerConstants(s, c);
         c.hdr[0] = 1;
@@ -2650,8 +2710,8 @@ void VkBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t cou
             FillTransformConstants(s, size, c);
             FillLightConstants(s, sh.fk, c);
         }
-        dc = Upload(sizeof(c), size_t(ubo_align_));
-        std::memcpy(dc.cpu, &c, sizeof(c));
+        dc = Upload(dc_bytes, size_t(ubo_align_));
+        std::memcpy(dc.cpu, &c, dc_bytes);
     }
     Vertices verts;
     {
@@ -2670,14 +2730,19 @@ void VkBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t cou
         auto timed = Time(kStages);
         uint32_t aniso = app::Get().aniso;
         bool clamp = AnyStageWraps(s) && UnitTexcoords(a);
-        VkDescriptorBufferInfo ubo[2] = {{vc.buffer, vc.off, sizeof(s.vsc)}, {dc.buffer, dc.off, sizeof(DrawConstants)}};
+        VkDescriptorBufferInfo ubo[2] = {{vc.buffer, vc.off - vsc_skip, vsc_bytes}, {dc.buffer, dc.off, dc_bytes}};
         VkDescriptorImageInfo img[4], smp[4];
         VkWriteDescriptorSet w[3] = {};
         for (int i = 0; i < 4; i++) {
             VkImageView v = stages.view[i];
             uint8_t kind = stages.info[i].kind;
             img[i] = {VK_NULL_HANDLE, v ? v : dummy_[kind <= kTexCube ? kind : 0].view, VK_IMAGE_LAYOUT_GENERAL};
-            smp[i] = {Sampler(StageSampler(s, i, stages, clamp, aniso)), VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
+            SamplerDesc sd = StageSampler(s, i, stages, clamp, aniso);
+            if (!last_sampler_[i] || std::memcmp(&sd, &last_sampler_desc_[i], sizeof(sd))) {
+                last_sampler_[i] = Sampler(sd);
+                last_sampler_desc_[i] = sd;
+            }
+            smp[i] = {last_sampler_[i], VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
         }
         for (auto& x : w) x.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         w[0].dstBinding = vk::kBindingUbo;
@@ -2991,7 +3056,7 @@ void VkBackend::CountFps() {
         int at = std::snprintf(line, sizeof(line), "vk: ms a frame:");
         for (int i = 0; i < kPhases && at < int(sizeof(line)); i++)
             at += std::snprintf(line + at, sizeof(line) - size_t(at), " %s %.2f", kNames[i],
-                                double(phase_ns_[i]) / 1e6 / double(frames));
+                                TicksToMs(phase_ticks_[i]) / double(frames));
         LOGR("%s", line);
         uint64_t cpu = port::ThreadCpuNs();
         double wall = std::chrono::duration<double, std::milli>(now - log_t_).count();
@@ -3001,7 +3066,7 @@ void VkBackend::CountFps() {
         log_cpu_ = cpu;
         LOGR("vk: a frame: %.1f texture uploads (%.0f KB), %.2f shader compiles", double(tex_uploads_) / double(frames),
              double(tex_upload_bytes_) / 1024.0 / double(frames), double(compiles_.exchange(0)) / double(frames));
-        std::memset(phase_ns_, 0, sizeof(phase_ns_));
+        std::memset(phase_ticks_, 0, sizeof(phase_ticks_));
         tex_uploads_ = tex_upload_bytes_ = 0;
         skipped_ = 0;
         last_presents_ = presents_;

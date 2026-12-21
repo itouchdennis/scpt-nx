@@ -66,4 +66,12 @@ void LatchAttributes(State& s, uint32_t prim, uint32_t start, uint32_t count, co
 // diagnostic: the first n vertices of a draw, every register its streams feed, as the vertex shader reads them
 std::string DescribeVertices(const State& s, uint32_t start, uint32_t count, const uint8_t* indices, uint32_t n);
 
+struct IndexBounds {
+    uint32_t first = 0;
+    uint32_t last = 0;
+};
+
+// the lowest and the highest of count 16 bit indices
+IndexBounds IndexRange(const uint8_t* ip, uint32_t count);
+
 }  // namespace gpu

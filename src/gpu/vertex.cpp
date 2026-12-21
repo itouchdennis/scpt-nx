@@ -202,11 +202,6 @@ struct Inputs {
     int nregs;
 };
 
-struct IndexBounds {
-    uint32_t first = 0;
-    uint32_t last = 0;
-};
-
 // the declaration's register layout, or the one an FVF handle stands for, built into fvf_layout
 const VertexShader* PickLayout(const State& s, VertexShader& fvf_layout) {
     if (!(s.vs_handle & 1)) {
@@ -219,18 +214,6 @@ const VertexShader* PickLayout(const State& s, VertexShader& fvf_layout) {
 // D3DFVF: an FVF handle with position XYZRHW
 bool Pretransformed(const State& s) {
     return !(s.vs_handle & 1) && (s.vs_handle & 0xE) == 0x4;
-}
-
-IndexBounds IndexRange(const uint8_t* ip, uint32_t count) {
-    uint16_t lo16 = 0xFFFF;
-    uint16_t hi16 = 0;
-    for (uint32_t i = 0; i < count; i++) {
-        uint16_t v;
-        std::memcpy(&v, ip + i * 2, 2);
-        lo16 = std::min(lo16, v);
-        hi16 = std::max(hi16, v);
-    }
-    return {lo16, hi16};
 }
 
 // logical vertex numbers in draw order
@@ -403,6 +386,38 @@ bool AssembleConverted(const State& s, const Inputs& inputs, const DrawRange& d,
 }
 
 }  // namespace
+
+IndexBounds IndexRange(const uint8_t* ip, uint32_t count) {
+    uint16_t lo16 = 0xFFFF;
+    uint16_t hi16 = 0;
+    size_t i = 0;
+#ifdef __GNUC__
+    // eight at a time: every index of every draw comes through here
+    typedef uint16_t V __attribute__((vector_size(16)));
+    if (count >= 16) {
+        V lo, hi;
+        std::memcpy(&lo, ip, sizeof(V));
+        hi = lo;
+        for (i = 8; i + 8 <= count; i += 8) {
+            V v;
+            std::memcpy(&v, ip + i * 2, sizeof(V));
+            lo = v < lo ? v : lo;
+            hi = v > hi ? v : hi;
+        }
+        for (int k = 0; k < 8; k++) {
+            lo16 = std::min<uint16_t>(lo16, lo[k]);
+            hi16 = std::max<uint16_t>(hi16, hi[k]);
+        }
+    }
+#endif
+    for (; i < count; i++) {
+        uint16_t v;
+        std::memcpy(&v, ip + i * 2, 2);
+        lo16 = std::min(lo16, v);
+        hi16 = std::max(hi16, v);
+    }
+    return {lo16, hi16};
+}
 
 void FvfInputs(uint32_t fvf, VertexShader& vs) {
     vs.inputs.fill({});

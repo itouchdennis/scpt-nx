@@ -330,8 +330,7 @@ uint32_t MaxVertex(const Assembled& a) {
     if (!a.index_count) return a.draw_count ? a.draw_count - 1 : 0;
     int64_t hi = 0;
     if (a.index16) {
-        const uint16_t* p = static_cast<const uint16_t*>(a.index_src);
-        for (uint32_t i = 0; i < a.index_count; i++) hi = std::max<int64_t>(hi, p[i]);
+        hi = IndexRange(static_cast<const uint8_t*>(a.index_src), a.index_count).last;
     } else {
         const uint32_t* p = static_cast<const uint32_t*>(a.index_src);
         for (uint32_t i = 0; i < a.index_count; i++) hi = std::max<int64_t>(hi, p[i]);
