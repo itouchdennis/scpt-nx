@@ -102,9 +102,10 @@ uint32_t NewSurface(uint32_t w, uint32_t h, uint32_t fmt, uint32_t bpp) {
 
 void SyncDeferred() {
     // deferred states live in the title's memory, the inline SetRenderState and SetTextureStageState write them
-    for (uint32_t i = gpu::kRsDeferredFirst; i < gpu::kRsComplexFirst; i++) g_state.rs[i] = R32(kRenderState + i * 4);
-    for (int s = 0; s < 4; s++)
-        for (uint32_t i = 0; i < gpu::kTssBumpEnvMat00; i++) g_state.tss[s][i] = R32(kTextureState + (s * 32 + i) * 4);
+    std::memcpy(&g_state.rs[gpu::kRsDeferredFirst], HostPtr(kRenderState + gpu::kRsDeferredFirst * 4),
+                (gpu::kRsComplexFirst - gpu::kRsDeferredFirst) * 4);
+    for (uint32_t s = 0; s < 4; s++)
+        std::memcpy(g_state.tss[s].data(), HostPtr(kTextureState + s * 32 * 4), gpu::kTssBumpEnvMat00 * 4);
 }
 
 float ZScale(const gpu::Surface& zs) {

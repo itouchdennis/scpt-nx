@@ -103,28 +103,38 @@ std::vector<Range> StateRanges() {
     };
 }
 
-// equal bytes, 16 at a time: most of the state is compared on every draw (on the Switch a memcmp call for each 64
-// bytes was a tenth of the game's thread)
-bool Same(const uint8_t* a, const uint8_t* b, size_t n) {
+// equal bytes, 64 at a time without an early way out: nearly all of the state is compared on every draw and nearly all
+// of it is as it was. Inlined, and asked once for a block of pieces: a call for each 64 byte piece, with its answer
+// moved out of the vector registers, was a twelfth of the title's thread where Chaos Theory draws 1900 times a frame.
+inline bool Same(const uint8_t* a, const uint8_t* b, size_t n) {
+    size_t i = 0;
 #if defined(__SSE4_1__)
-    size_t i = 0;
+    auto x = [&](size_t at) {
+        return _mm_xor_si128(_mm_loadu_si128(reinterpret_cast<const __m128i*>(a + at)),
+                             _mm_loadu_si128(reinterpret_cast<const __m128i*>(b + at)));
+    };
     __m128i diff = _mm_setzero_si128();
-    for (; i + 16 <= n; i += 16)
-        diff = _mm_or_si128(diff, _mm_xor_si128(_mm_loadu_si128(reinterpret_cast<const __m128i*>(a + i)),
-                                                _mm_loadu_si128(reinterpret_cast<const __m128i*>(b + i))));
+    for (; i + 64 <= n; i += 64)
+        diff = _mm_or_si128(diff, _mm_or_si128(_mm_or_si128(x(i), x(i + 16)), _mm_or_si128(x(i + 32), x(i + 48))));
+    for (; i + 16 <= n; i += 16) diff = _mm_or_si128(diff, x(i));
     if (!_mm_testz_si128(diff, diff)) return false;
-    return i == n || !std::memcmp(a + i, b + i, n - i);
 #elif defined(__aarch64__)
-    size_t i = 0;
+    auto x = [&](size_t at) { return veorq_u8(vld1q_u8(a + at), vld1q_u8(b + at)); };
     uint8x16_t diff = vdupq_n_u8(0);
-    for (; i + 16 <= n; i += 16) diff = vorrq_u8(diff, veorq_u8(vld1q_u8(a + i), vld1q_u8(b + i)));
+    for (; i + 64 <= n; i += 64)
+        diff = vorrq_u8(diff, vorrq_u8(vorrq_u8(x(i), x(i + 16)), vorrq_u8(x(i + 32), x(i + 48))));
+    for (; i + 16 <= n; i += 16) diff = vorrq_u8(diff, x(i));
     if (vmaxvq_u8(diff)) return false;
+#endif
+    for (; i + 4 <= n; i += 4) {
+        uint32_t u, v;
+        std::memcpy(&u, a + i, 4);
+        std::memcpy(&v, b + i, 4);
+        if (u != v) return false;
+    }
     for (; i < n; i++)
         if (a[i] != b[i]) return false;
     return true;
-#else
-    return !std::memcmp(a, b, n);
-#endif
 }
 
 using Clock = std::chrono::steady_clock;
@@ -399,7 +409,7 @@ private:
         const uint32_t type = kernel::R32(header) & 0x70000;
         uint8_t now[kHeaderBytes] = {};
         std::memcpy(now, kernel::HostPtr(header), type < 0x20000 || type == 0x30000 ? 12 : kHeaderBytes);
-        Recent<HeaderCopy>& r = recent_headers_[(header >> 3) & 63];
+        Recent<HeaderCopy>& r = recent_headers_[RecentSlot(header)];
         HeaderCopy& c = r.key == header ? *r.value : headers_[header];
         r = {header, &c};
         if (c.made && Same(c.bytes, now, kHeaderBytes) && ring_pos_ - c.made < kHeaderRing / 2) return c.at;
@@ -422,7 +432,8 @@ private:
         return true;
     }
 
-    // what changed since the last command, in 64 byte pieces
+    // what changed since the last command, in 64 byte pieces; those of a block that is as it was are not looked at
+    static constexpr size_t kBlock = 256;
     void SendState(const State& s) {
         const uint8_t* now = reinterpret_cast<const uint8_t*>(&s);
         Cmd c{Op::State};
@@ -437,24 +448,36 @@ private:
                 transforms_skipped_++;
                 continue;
             }
-            for (size_t off = r.off, end = r.off + r.len; off < end; off += 64) {
-                size_t n = std::min<size_t>(64, end - off);
-                if (r.mark == Mark::Vsc) {
-                    bool marked = off < vsc_hi && off + n > vsc_lo;
-                    vsc_pieces_[marked]++;
-                    if (!marked) continue;
+            const uint8_t* sent = reinterpret_cast<const uint8_t*>(&sent_);
+            size_t off = r.off, end = r.off + r.len;
+            if (r.mark == Mark::Vsc) {
+                // the pieces holding a marked register, compared one by one: most of them did change
+                size_t pieces = (r.len + 63) / 64, lo = pieces, hi = pieces;
+                if (vsc_lo < vsc_hi) lo = (vsc_lo - r.off) / 64, hi = std::min(pieces, (vsc_hi - r.off + 63) / 64);
+                vsc_pieces_[1] += hi - lo;
+                vsc_pieces_[0] += pieces - (hi - lo);
+                for (size_t i = lo; i < hi; i++) {
+                    size_t at = r.off + i * 64;
+                    Delta(sent + at, now + at, std::min<size_t>(64, end - at));
                 }
-                Delta(reinterpret_cast<const uint8_t*>(&sent_) + off, now + off, n);
+                continue;
+            }
+            for (; off < end; off += kBlock) {
+                size_t n = std::min(kBlock, end - off);
+                if (Same(sent + off, now + off, n)) continue;
+                for (size_t at = off; at < off + n; at += 64)
+                    Delta(sent + at, now + at, std::min<size_t>(64, off + n - at));
             }
         }
         transforms_seen_ = g_transform_writes;
         g_vsc_lo = 192;
         g_vsc_hi = 0;
         std::array<uint32_t, 4> textures;
-        for (size_t i = 0; i < 4; i++) textures[i] = Header(s.textures[i]);
+        for (size_t i = 0; i < 4; i++) textures[i] = s.textures[i] ? Header(s.textures[i]) : 0;
         Delta(&sent_.textures, &textures, sizeof(textures));
         auto streams = s.streams;
-        for (auto& st : streams) st.vb = Header(st.vb);
+        for (auto& st : streams)
+            if (st.vb) st.vb = Header(st.vb);
         Delta(&sent_.streams, &streams, sizeof(streams));
         Surface rt = s.rt, zs = s.zs;
         rt.header = Header(rt.header);
@@ -480,7 +503,7 @@ private:
     // resources by guest header: the batch that last read them
     void Use(uint32_t header) {
         if (!header) return;
-        Recent<uint64_t>& r = recent_uses_[(header >> 3) & 63];
+        Recent<uint64_t>& r = recent_uses_[RecentSlot(header)];
         if (r.key != header) r = {header, &last_use_[header]};
         *r.value = cur_->id;
     }
@@ -619,8 +642,11 @@ private:
         uint32_t key = 0;
         T* value = nullptr;
     };
-    std::array<Recent<HeaderCopy>, 64> recent_headers_{};
-    std::array<Recent<uint64_t>, 64> recent_uses_{};
+    // (as many as a large scene has headers: with 64 the vertex buffers of a frame pushed each other out)
+    static constexpr uint32_t kRecent = 2048;
+    static uint32_t RecentSlot(uint32_t header) { return (header >> 3 ^ header >> 14) & (kRecent - 1); }
+    std::array<Recent<HeaderCopy>, kRecent> recent_headers_{};
+    std::array<Recent<uint64_t>, kRecent> recent_uses_{};
     uint32_t ring_ = 0;
     uint64_t ring_pos_ = 0;
     Batch* cur_ = nullptr;
