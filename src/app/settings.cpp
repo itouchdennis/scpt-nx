@@ -31,6 +31,7 @@ namespace app {
 namespace {
 
 const char* kModes[] = {"fullscreen", "windowed", "borderless"};
+const char* const kShapes[] = {"16:9", "4:3", "stretched"};
 
 // "keyboard", "controllerN", both joined by '+', or "none"
 std::string PortName(const Port& p) {
@@ -113,6 +114,10 @@ void Load() {
     std::string mode = t["display_mode"].value_or(std::string(kModes[uint32_t(s.display_mode)]));
     for (uint32_t i = 0; i < 3; i++)
         if (mode == kModes[i]) s.display_mode = DisplayMode(i);
+    std::string shape = t["aspect_ratio"].value_or(std::string(kShapes[uint32_t(s.shape)]));
+    for (uint32_t i = 0; i < 3; i++)
+        if (shape == kShapes[i]) s.shape = Shape(i);
+    s.menus_stretched = t["menus_stretched"].value_or(s.menus_stretched);
     s.width = t["width"].value_or(s.width);
     s.height = t["height"].value_or(s.height);
     s.render_percent = t["render_percent"].value_or(s.render_percent);
@@ -228,6 +233,8 @@ toml::table Table() {
     const Settings& s = Get();
     toml::table t{{"monitor", s.monitor},
                   {"display_mode", kModes[uint32_t(s.display_mode)]},
+                  {"aspect_ratio", kShapes[uint32_t(s.shape)]},
+                  {"menus_stretched", s.menus_stretched},
                   {"width", int64_t(s.width)},
                   {"height", int64_t(s.height)},
                   {"render_percent", int64_t(s.render_percent)},
@@ -414,6 +421,7 @@ Mode CachedOutput() {
 }
 
 float Aspect() {
+    if (Get().shape == Shape::Standard) return 4.0f / 3.0f;
     Mode m = CachedOutput();
     return std::max(float(m.width) / std::max(m.height, 1u), 4.0f / 3.0f);
 }

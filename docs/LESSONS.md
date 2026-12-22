@@ -63,6 +63,19 @@ Adressen und Offsets (wie unten) sind eigene Analyse und ok.
   schreiben, den der Render-Thread braucht; ein automatischer Lauf fand nur etwa 3/4 der Shader des ersten Levels, den
   Rest lieferte der Cache eines echten Spiels.
 
+### Echtes 16:9 (die Kampagne kennt keins)
+- Der Bildwinkel steht in `FCameraSceneNode` (+0x214), die Form in **einer** Konstante (`0x43D74C` = 1,2121). In
+  `UpdateMatrices` (`sub_000D6240`) beide setzen und danach den Winkel zurückgeben: das Spiel entscheidet danach
+  (< 10, < 15, < 45, > 170) über Zielfernrohr und Effekte. Culling und Projektion folgen von selbst. Der zweite Nutzer
+  der Projektion (`sub_000EA130`, eigene Tiefe) rechnet sie neu und braucht dieselbe Korrektur.
+- Alles Flache geht durch `FCanvasUtil::DrawTile` (`sub_000E0F60`). Zu welchem Rand ein Teil gehört, sagt die
+  Skriptfunktion, die gerade läuft (Haken in `UObject::ProcessInternal`, `sub_000321A0`), samt ihrer Aufrufer; bei
+  Zustandsfunktionen steht die Klasse eine Ebene höher. Ohne Skript = die Menüs des Titels.
+- Masken, die den Bildrand berühren, bis zum neuen Rand mit der Farbe ihrer äußeren Ecke füllen, nicht mit der letzten
+  Spalte: die ist nicht ganz deckend.
+- Menüs, Ladebilder und Filme sind 4:3-Bilder: Filme werden immer so gezeigt (`gpu::g_splash_next`), der Rest je nach
+  `menus_stretched`.
+
 ### Visibility-Tests
 - Liefen über Occlusion Queries, das war ok. Nicht durch Konstanten ersetzen, sonst verschwinden Lens Flares und Licht.
 

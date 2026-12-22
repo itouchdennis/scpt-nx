@@ -318,6 +318,7 @@ void SettingsInput(X86Context& ctx, uint16_t pressed) {
 namespace game {
 
 void FrameTick(X86Context& ctx) {
+    scpt::FrameShape(ctx);
     scpt::UpdateAiming();
     scpt::ConsoleTick(ctx);
     bool a_pressed = std::exchange(g_in.a_pressed, false);

@@ -5,6 +5,16 @@ yourself, from your own copy of the game ([docs/HOW_TO_BUILD.md](docs/HOW_TO_BUI
 scpt-nx starts from [scct-nx](https://github.com/itouchdennis/scct-nx) v0.3.0, which starts from
 [scda-nx](https://github.com/itouchdennis/scda-nx) v0.4.9; their changelogs have the history of the shared code. The
 entries below v0.3.4 are scct-nx's.
+## v0.4.7
+- Real 16:9. The campaign draws a 4:3 picture, which the port stretched to the width of the screen: everything was a
+  third too wide. It now shows more of the world to the left and right, everything in its right shape. The displays sit
+  at the edges of the wide picture, scopes and binoculars stay round.
+- New setting ASPECT RATIO (`aspect_ratio` in `scpt.toml`): `16:9` (the default), `4:3` (the original picture with
+  black bars beside it) or `stretched` (as before). It takes effect at once.
+- Movies are shown in 4:3, as they were made, whatever the setting.
+- With 16:9, MENU ASPECT RATIO (`menus_stretched`) shows the menus and the loading screens, which are 4:3 pictures, over
+  the whole screen (the default) or in 4:3.
+
 ## v0.4.6
 - Far less stutter the first time a mission is played. The port now knows most of the shaders the game's missions need
   and builds them ahead, in the menu, on the loading screens and in the background, the mission being loaded first. A

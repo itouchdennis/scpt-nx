@@ -37,6 +37,8 @@ constexpr Entry kEntries[] = {
     {"DISPLAY MODE", {u"Mode d'affichage", u"Anzeigemodus", u"Modalità schermo", u"Modo de pantalla"}},
     {"RESOLUTION", {u"Résolution", u"Auflösung", u"Risoluzione", u"Resolución"}},
     {"RENDER RESOLUTION", {u"Résolution de rendu", u"Render-Auflösung", u"Risoluzione di rendering", u"Resolución de renderizado"}},
+    {"ASPECT RATIO", {u"Format d'image", u"Bildformat", u"Formato immagine", u"Relación de aspecto"}},
+    {"MENU ASPECT RATIO", {u"Format des menus", u"Menü-Bildformat", u"Formato dei menu", u"Aspecto de los menús"}},
     {"FIELD OF VIEW", {u"Champ de vision", u"Sichtfeld", u"Campo visivo", u"Campo de visión"}},
     {"BRIGHTNESS", {u"Luminosité", u"Helligkeit", u"Luminosità", u"Brillo"}},
     {"CONTRAST", {u"Contraste", u"Kontrast", u"Contrasto", u"Contraste"}},
@@ -71,6 +73,7 @@ constexpr Entry kEntries[] = {
 
     // their values
     {"FULLSCREEN", {u"Plein écran", u"Vollbild", u"Schermo intero", u"Pantalla completa"}},
+    {"STRETCHED", {u"Étiré", u"Gestreckt", u"Allungato", u"Estirado"}},
     {"WINDOWED", {u"Fenêtré", u"Fenster", u"Finestra", u"Ventana"}},
     {"BORDERLESS", {u"Fenêtré sans bordure", u"Randloses Fenster", u"Finestra senza bordi", u"Ventana sin bordes"}},
     {"ON", {u"Oui", u"Ein", u"Sì", u"Sí"}},

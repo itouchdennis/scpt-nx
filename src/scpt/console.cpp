@@ -25,6 +25,7 @@
 #include "app/app.h"
 #include "core/log.h"
 #include "gpu/backend.h"
+#include "port/port.h"
 #include "scpt/scpt.h"
 #include "scpt/unreal.h"
 #include "xdk/hle.h"
@@ -51,7 +52,7 @@ bool g_step_started = false;
 
 Step Parse(const std::string& line) {
     Step st;
-    if (line.rfind("!funcs", 0) == 0 || line.rfind("!call", 0) == 0 || line.rfind("!peek", 0) == 0 || line.rfind("!trace", 0) == 0 || line.rfind("!withbool", 0) == 0 || line.rfind("!props", 0) == 0 || line.rfind("!classes", 0) == 0 || line.rfind("!find", 0) == 0 || line.rfind("!lights", 0) == 0 || line.rfind("!tp", 0) == 0 || line.rfind("!rot", 0) == 0 ||
+    if (line.rfind("!funcs", 0) == 0 || line.rfind("!call", 0) == 0 || line.rfind("!peek", 0) == 0 || line.rfind("!poke", 0) == 0 || line.rfind("!dump", 0) == 0 || line.rfind("!trace", 0) == 0 || line.rfind("!withbool", 0) == 0 || line.rfind("!props", 0) == 0 || line.rfind("!classes", 0) == 0 || line.rfind("!find", 0) == 0 || line.rfind("!lights", 0) == 0 || line.rfind("!tp", 0) == 0 || line.rfind("!rot", 0) == 0 ||
         line.rfind("!where", 0) == 0) {
         st.command = line;  // a host command, run at its turn like a console command
         return st;
@@ -253,6 +254,14 @@ void HostCommand(X86Context& ctx, uint32_t pc, const std::string& line) {
         uint32_t a = uint32_t(std::strtoul(hex.c_str(), nullptr, 16));
         for (uint32_t i = 0; i < n && i < 64; i++)
             LOGI("console: peek %08X = %08X (%g)", a + i * 4, R32(a + i * 4), double(F32(a + i * 4)));
+    } else if (op == "poke") {  // !poke <hex address> <hex dword>
+        std::string hex, value;
+        in >> hex >> value;
+        W32(uint32_t(std::strtoul(hex.c_str(), nullptr, 16)), uint32_t(std::strtoul(value.c_str(), nullptr, 16)));
+#ifndef __SWITCH__
+    } else if (op == "dump") {  // the title's memory into guest_*.bin (as F11), for tools/ue
+        port::DumpGuestMemory();
+#endif
     } else if (op == "trace") {  // the next frame traced, draw by draw (as F9: dumps/ beside the log)
         gpu::g_trace_request = true;
         LOGI("console: trace requested");

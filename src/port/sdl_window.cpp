@@ -218,7 +218,10 @@ void ApplyNow() {
     app::g_display_applied++;
 }
 
+}  // namespace
+
 #ifndef __SWITCH__
+namespace port {
 // diagnostic: F11 writes the title's memory to guest_<va>.bin in the working directory (user range and the
 // contiguous one), unmapped pages as zeros
 void DumpGuestMemory() {
@@ -237,7 +240,10 @@ void DumpGuestMemory() {
     }
     LOGI("debug: guest memory dumped");
 }
+}  // namespace port
 #endif
+
+namespace {
 
 void HandleEvent(const SDL_Event& e) {
     switch (e.type) {
@@ -245,7 +251,7 @@ void HandleEvent(const SDL_Event& e) {
         case SDL_KEYDOWN:
             if (e.key.keysym.scancode == SDL_SCANCODE_F9 && !e.key.repeat) gpu::g_trace_request = true;
 #ifndef __SWITCH__
-            if (e.key.keysym.scancode == SDL_SCANCODE_F11 && !e.key.repeat) DumpGuestMemory();
+            if (e.key.keysym.scancode == SDL_SCANCODE_F11 && !e.key.repeat) port::DumpGuestMemory();
 #endif
             port::OverlayKey(e.key.keysym.scancode, true);
             OnKey(e.key);

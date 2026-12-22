@@ -174,11 +174,12 @@ angles then show under the FPS counter, so every screenshot tells where it was t
 
 ### Settings
 The port's settings are in the game's own menu: pause a mission (Start) and choose **RECOMP OPTIONS** in the GAME
-MENU. The page lists the display and graphics settings, the CPU clock, the controller (dead zone, inversion,
-vibration, button layout) and gyro aiming; Up and Down choose a row, Left, Right and A change its value, B goes
-back. Rows that Chaos Theory's and Double Agent's game patches carry and Pandora Tomorrow does not have yet (field of
-view, shadows, co-op) are left out. Everything is saved in `sdmc:/switch/scpt/scpt.toml`; `settings_overlay = true`
-there adds the same settings as an overlay on **L + R + D-pad right** (F10 on a keyboard).
+MENU. The page lists the display and graphics settings (with the aspect ratio: 16:9, 4:3 or stretched), the CPU
+clock, the controller (dead zone, inversion, vibration, button layout) and gyro aiming; Up and Down choose a row,
+Left, Right and A change its value, B goes back. Rows that Chaos Theory's and Double Agent's game patches carry and
+Pandora Tomorrow does not have yet (field of view, shadows, co-op) are left out. Everything is saved in
+`sdmc:/switch/scpt/scpt.toml`; `settings_overlay = true` there adds the same settings as an overlay on **L + R +
+D-pad right** (F10 on a keyboard).
 
 Gyro aiming turns the view through the right stick, beside the stick itself: the game has no look code of its own
 for it, so the controller's turn is sent as the stick tilt that turns the view as fast.

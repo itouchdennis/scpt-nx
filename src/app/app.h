@@ -21,6 +21,8 @@ inline constexpr uint32_t kFpsCapRefresh = 1;  // fps_cap: the monitor's refresh
 inline constexpr uint32_t kVersusMaxFps = 240;
 
 enum class DisplayMode : uint32_t { Fullscreen, Windowed, Borderless };
+// the frame on a screen wider than 4:3: the view widened to it, 4:3 between bars, or the 4:3 frame stretched over it
+enum class Shape : uint32_t { Wide, Standard, Stretched };
 
 // what a player's controller port has plugged in: the keyboard and mouse, a controller, or both
 struct Port {
@@ -39,6 +41,8 @@ struct Settings {
     DisplayMode display_mode = DisplayMode::Borderless;
 #endif
     uint32_t width = 0, height = 0;  // 0 is the desktop mode
+    bool menus_stretched = true;     // with 16:9: menus and loading screens, 4:3 pictures, over the whole screen
+    Shape shape = Shape::Wide;       // scpt.toml: aspect_ratio = '16:9', '4:3' or 'stretched'; movies are 4:3 in each
     uint32_t render_percent = 100;   // of the output height
     uint32_t fps_cap = kFpsCapRefresh;  // 0 unlimited, kFpsCapRefresh the monitor's refresh rate
     uint32_t cpu_clock = 0;            // MHz, the Switch's CPU while the game runs (1020 to 1785, the port then sets the

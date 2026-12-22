@@ -35,6 +35,7 @@ void TakeCore(int core);
 inline std::atomic<uint64_t> g_pace_spin_ns{0};
 // the calling thread's time on a CPU so far, in ns (0 where unknown): set against wall time it shows waiting for a core
 uint64_t ThreadCpuNs();
+void DumpGuestMemory();  // the title's memory into guest_<va>.bin in the working directory (Linux: F11, !dump)
 // a thread for RaiseThread, from itself; and its priority: above the title's threads, or below them all (Switch)
 uint32_t ThreadRef();
 void RaiseThread(uint32_t thread, bool above);

@@ -347,7 +347,7 @@ enum RowId {
     kSensitivityVertical, kPadDeadZone, kPadHorizontal, kPadVertical, kPadAimHorizontal, kPadAimVertical,
     kVibration, kGyroAiming, kGyroSensitivity, kGyroAxis, kGyroButton, kGyroButtonMode, kGyroRecenter, kGyroCalibrate,
     kTextureReplacement, kTextureDumping, kDumpFormat, kSwapAB, kSwapXY, kGyroAimOnly,
-    kGyroInvertX, kCpuClock
+    kGyroInvertX, kCpuClock, kShape, kMenuShape
 };
 
 using rows::Kind;
@@ -373,6 +373,7 @@ constexpr bool kSc3 = std::string_view(IMAGE_XBE) == "sc3.xbe";
 // turn it through the right stick (core/input.cpp). The portable builds have no texture dumper.
 constexpr bool kScpt = std::string_view(IMAGE_XBE) == "Offline.xbe";
 bool GameHides(int id) {
+    if (!kScpt && (id == kShape || id == kMenuShape)) return true;  // its frame is shaped by src/scpt/widescreen.cpp
     if (kScpt)
         return id == kFov || id == kFmvScale || id == kSkipIntros || id == kShadowResolution ||
                id == kShadowDistance || id == kShadowFilter || id == kTickRate || id == kInputDelay ||
@@ -410,6 +411,8 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kDisplayMode, "DISPLAY MODE"},
     {Kind::Value, kResolution, "RESOLUTION"},
     {Kind::Value, kRenderResolution, "RENDER RESOLUTION"},
+    {Kind::Value, kShape, "ASPECT RATIO"},
+    {Kind::Value, kMenuShape, "MENU ASPECT RATIO"},
     {Kind::Value, kFov, "FIELD OF VIEW"},
     {Kind::Value, kBrightness, "BRIGHTNESS"},
     {Kind::Value, kContrast, "CONTRAST"},
@@ -605,6 +608,17 @@ bool StepDisplayRow(int id, int step, Settings& s, char (&text)[64]) {
                           d.desktop.height);
             return true;
         }
+        case kShape: {
+            static const char* const kShapes[] = {"16:9", "4:3", "STRETCHED"};
+            int count = int(std::size(kShapes));
+            if (step) s.shape = Shape(StepIndex(int(s.shape), step, count));
+            std::snprintf(text, sizeof(text), "%s", kShapes[std::min(int(s.shape), count - 1)]);
+            return true;
+        }
+        case kMenuShape:  // (4:3 and stretched pictures have their menus as they are)
+            if (step) s.menus_stretched = !s.menus_stretched;
+            std::snprintf(text, sizeof(text), "%s", s.menus_stretched ? "STRETCHED" : "4:3");
+            return true;
         case kDisplayMode: {
             static const char* const kModes[] = {"FULLSCREEN", "WINDOWED", "BORDERLESS"};
             int count = int(std::size(kModes));
