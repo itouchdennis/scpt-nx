@@ -5,6 +5,17 @@ yourself, from your own copy of the game ([docs/HOW_TO_BUILD.md](docs/HOW_TO_BUI
 scpt-nx starts from [scct-nx](https://github.com/itouchdennis/scct-nx) v0.3.0, which starts from
 [scda-nx](https://github.com/itouchdennis/scda-nx) v0.4.9; their changelogs have the history of the shared code. The
 entries below v0.3.4 are scct-nx's.
+## v0.4.6
+- Far less stutter the first time a mission is played. The port now knows most of the shaders the game's missions need
+  and builds them ahead, in the menu, on the loading screens and in the background, the mission being loaded first. A
+  few short hitches can remain the first time something new shows; from the second start on everything comes from
+  `shaders.vkb`.
+- A shader the picture waits for is built at once, before all others, and writing to the SD card no longer holds the
+  picture up.
+- A `shaders.vkb` cut short (the game closed while it was written) is repaired on the next start. Before, every shader
+  after the cut was lost and built again.
+- The log notes each wait for a shader and each long frame in a mission, with where its time went.
+
 ## v0.4.5
 - The first mission: light no longer shines through a hut's wall into the dark yard behind it (seen on the Switch only,
   from one start of the game to the next). The likely cause is fixed: the shadow maps of two lights share an address, and
