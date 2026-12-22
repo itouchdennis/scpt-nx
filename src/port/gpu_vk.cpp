@@ -3566,8 +3566,10 @@ void VkBackend::Present(const Surface& front, bool pillarbox) {
     presents_++;
     frame_wait_ns_ = 0;
     if (gpu::g_trace_request.exchange(false)) {
-        // the frame traced before keeps its dumps in dumps-<frame>
+        // dumps/ is the game's folder's, wherever the game was started from (a forwarder)
         std::error_code ec;
+        std::filesystem::current_path(port::HomeDir(), ec);
+        // the frame traced before keeps its dumps in dumps-<frame>
         if (uint64_t before = g_trace_frame; before && std::filesystem::exists("dumps"))
             std::filesystem::rename("dumps", "dumps-" + std::to_string(before), ec);
         std::filesystem::remove_all("dumps", ec);
