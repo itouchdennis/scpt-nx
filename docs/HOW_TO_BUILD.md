@@ -71,7 +71,7 @@ scda-nx (Double Agent) in `sdmc:/switch/scda/`: all of them can be on the same c
   what they do first, or build by hand as the [README](https://github.com/itouchdennis/scpt-nx#readme) describes.
 - **An icon in the Homebrew Menu:** put a 256x256 JPEG named `icon.jpg` beside the script before building.
 - **Updates:** run the script again. It fetches the newest builder and rebuilds only what changed. The NRO it
-  replaces is kept in `out/BAK/`, named after its version (`scpt_v0.4.4.nro`).
+  replaces is kept in `out/BAK/`, named after its version (`scpt_v0.4.5.nro`).
 - **Disk space:** the builder and the build cache live in Docker. To remove them:
   `docker volume rm scpt-nx-cache` and `docker image rm ghcr.io/itouchdennis/scpt-nx-builder:latest`.
 - **Logs for a bug report:** add `logging = true` to `sdmc:/switch/scpt/scpt.toml`; the log is written to
@@ -79,6 +79,9 @@ scda-nx (Double Agent) in `sdmc:/switch/scda/`: all of them can be on the same c
   where the time goes) without the full log.
 - **Where a screenshot was taken:** `show_position = true` in `scpt.toml` (above `[controller]`) shows the map, Sam's
   position and the camera angles under the FPS counter; the log notes them every few seconds while Sam moves.
+- **Wrong light or shadows:** with `show_position` and `logging` on, stand where you see it and hold both sticks in
+  (L3 + R3) for a second, until "TRACE WRITTEN TO THE LOG" shows. Then attach the newest log
+  (`sdmc:/switch/scpt/logs/`) and the files `zsamp_*.pgm` from `sdmc:/switch/scpt/dumps/`.
 - **Clocks:** the port runs Nintendo's official clocks. The game is bound by the CPU: the settings' CPU clock 1785
   (boost) helps most; overclocking beyond is up to tools such as sys-clk (see the README).
 - **Game code optimization:** `-O3` by default. `SCPT_CODE_OPT=-O2` before the script builds it as before, for

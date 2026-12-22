@@ -5,6 +5,14 @@ yourself, from your own copy of the game ([docs/HOW_TO_BUILD.md](docs/HOW_TO_BUI
 scpt-nx starts from [scct-nx](https://github.com/itouchdennis/scct-nx) v0.3.0, which starts from
 [scda-nx](https://github.com/itouchdennis/scda-nx) v0.4.9; their changelogs have the history of the shared code. The
 entries below v0.3.4 are scct-nx's.
+## v0.4.5
+- The first mission: light no longer shines through a hut's wall into the dark yard behind it (seen on the Switch only,
+  from one start of the game to the next). The likely cause is fixed: the shadow maps of two lights share an address, and
+  their images were made and freed in every frame. Please report it if you still see it, see the next point.
+- For bug reports: with `show_position = true` and `logging = true` in `scpt.toml`, holding both sticks in (L3 + R3) for a
+  second writes a trace of the frame into the log and its shadow maps into `dumps/`.
+- Less work for the CPU on every draw.
+
 ## v0.4.4
 - Sam no longer blinks when a new game starts or a mission loads. A draw whose shader is still being built now waits
   for it (a short stutter the first time something new appears) instead of being left out for a few frames.
