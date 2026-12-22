@@ -25,6 +25,7 @@ jobs:
   # after the image: who sees the release and runs the builder gets this release, not the one before
   release:
     needs: image
+    if: ${{ !cancelled() && needs.image.result != 'failure' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

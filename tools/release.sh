@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Publish the release that CMakeLists.txt and CHANGELOG.md name, from dev, and check that it all arrived:
-#   dev and main pushed, the tag pushed, the release workflow run (started by the tag; by hand should GitHub not start
-#   it), the release there with its files, and the builder image that the Windows and Docker builders download
+#   dev and the tag pushed, the release workflow run (started by the tag; by hand should GitHub not start it), the
+#   release there with its files, main pushed, and the builder image that the Windows and Docker builders download
 #   (:latest) made from the tag's commit.
 # Usage: tools/release.sh    on dev, everything committed
 set -euo pipefail
@@ -22,7 +22,7 @@ if git ls-remote --exit-code origin "refs/tags/$tag" >/dev/null; then fail "$tag
 sha="$(git rev-parse HEAD)"
 
 echo "== $tag from ${sha:0:7}"
-git push origin dev dev:main
+git push origin dev
 git tag -f "$tag" "$sha"
 git push origin "refs/tags/$tag"
 
@@ -60,6 +60,8 @@ digest() {
         -H "Accept: application/vnd.oci.image.manifest.v1+json" \
         "https://ghcr.io/v2/$IMAGE/manifests/$1" | tr -d '\r' | sed -nE 's/^docker-content-digest: //Ip'
 }
+# main last: its own image build then finds the release's there and leaves it
+git push origin dev:main
 latest="$(digest latest)" made="$(digest "$sha")"
 [ -n "$made" ] && [ "$latest" = "$made" ] || fail "$IMAGE:latest is not the image of $tag"
 echo "== $tag is out, and the builders download its image ($latest)"

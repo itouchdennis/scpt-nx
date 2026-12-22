@@ -6,8 +6,7 @@ name: builder image
 # Its own name, scpt-nx-builder: never scpt-nx-builder, which Double Agent's builders download.
 on:
   push:
-    branches: [main]
-    tags: ['v*']
+    branches: [main]  # (a tag's image is the release's: release.yml calls this file)
     paths:
       - docker/**
       - switch/**
@@ -18,9 +17,9 @@ on:
       - CMakeLists.txt
       - .dockerignore
       - .github/workflows/builder-image.yml
-  # GitHub has never started this repository's workflows on a push (the events arrive, no run follows), so the image
-  # fell behind the releases: every hour the image is built when main has none of its own yet, and each release
-  # builds it (release.yml calls this file)
+  # Until 2026-12-22 GitHub started none of this repository's workflows on a push or on time, and the image fell behind
+  # the releases (Actions switched off and on in the settings brought it back). Should that return: each release builds
+  # the image, and every hour it is built when main has none of its own yet
   schedule:
     - cron: '23 * * * *'
   workflow_call:
@@ -31,7 +30,8 @@ permissions:
   packages: write
 
 jobs:
-  # the hourly run builds only when main's commit has no image yet (the image is tagged with its commit)
+  # built once for each commit (the image is tagged with it): not again when main follows the release's tag, nor every
+  # hour; a run by hand always builds
   check:
     runs-on: ubuntu-latest
     outputs:
@@ -44,7 +44,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: check
         run: |
-          if [ "${{ github.event_name }}" != schedule ]; then echo "build=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "${{ github.event_name }}" = workflow_dispatch ]; then echo "build=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           if docker buildx imagetools inspect "ghcr.io/itouchdennis/scpt-nx-builder:${{ github.sha }}" > /dev/null 2>&1; then
               echo "the image of ${{ github.sha }} is there already"; echo "build=false" >> "$GITHUB_OUTPUT"
           else

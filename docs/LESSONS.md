@@ -212,9 +212,11 @@ sind am hilfreichsten.
 
 ## 10. CI / Release
 
-- **Auf scpt-nx starten Push- und Tag-Events keine Actions** (bei scct-nx schon, Ursache unbekannt). Abhilfe:
-  `gh workflow run ci.yml` bzw. `gh workflow run release.yml -f tag=vX.Y.Z`.
-- Das Builder-Docker-Image (Packages) bei Bedarf über den Workflow manuell bauen.
+- **Auf scpt-nx starteten Push-, Tag- und Zeitplan-Events bis 2026-12-22 keine Actions** (bei scct-nx schon). Abhilfe war,
+  Actions für das Repo aus- und wieder einzuschalten (`gh api -X PUT repos/<repo>/actions/permissions -F enabled=false`,
+  dann `true`). Bei einem neuen Repo nach dem ersten Push prüfen: `gh api "repos/<repo>/actions/runs?event=push"`.
+- Releases mit `tools/release.sh`: der Release erscheint erst nach seinem Builder-Image, und am Ende wird geprüft, dass
+  `:latest` das Image des Tags ist (sonst bauen die Nutzer die alte Version).
 - Der Release enthält nur Quellen und Builder, **kein NRO**.
 - Gearbeitet wird auf dev. Nach main nur, wenn der User es freigibt. `git push origin dev:main` hat nach Freigabe
   funktioniert.
