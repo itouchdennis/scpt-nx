@@ -1,7 +1,8 @@
 # Makes the GitHub release for a pushed tag (v*): the notes are the tag's section of CHANGELOG.md followed by
 # docs/HOW_TO_BUILD.md, and the build scripts are attached. Never an NRO: a release holds no game data and no code made
 # from the game, the check below refuses anything else. Run it by hand (Actions, release, Run workflow) with an
-# existing tag to rewrite that release's notes and files from the current branch.
+# existing tag to rewrite that release's notes and files from the current branch. tools/release.sh pushes the tag, starts
+# this by hand should GitHub not, and checks that the release and the image are the tag's.
 name: release
 
 on:
@@ -21,7 +22,9 @@ jobs:
   # the builder image the Windows and Docker builders download, from the same commit as the release
   image:
     uses: ./.github/workflows/builder-image.yml
+  # after the image: who sees the release and runs the builder gets this release, not the one before
   release:
+    needs: image
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
