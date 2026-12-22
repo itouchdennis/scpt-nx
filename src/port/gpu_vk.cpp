@@ -42,6 +42,7 @@
 #include "app/app.h"
 #include "core/log.h"
 #include "gpu/backend.h"
+#include "gpu/shader_list.h"
 #include "gpu/shaders.h"
 #include "gpu/smaa_shader.h"
 #include "gpu/smaa_textures.h"
@@ -349,6 +350,10 @@ struct Built {
     std::vector<uint8_t> binary;  // kKept: not made yet
 };
 
+uint64_t ShaderHash(const std::string& hlsl, vk::Stage stage, const char* entry) {
+    return Hash(entry, std::strlen(entry), Hash(hlsl.data(), hlsl.size(), uint64_t(stage) + 1)) | 1;
+}
+
 // a draw key's shader as the render thread last resolved it
 struct Resolved {
     uint64_t hash = 0;  // 0: the HLSL did not come out
@@ -388,7 +393,7 @@ void ConstantSpan(const std::string& hlsl, Resolved& r) {
 constexpr uint32_t kSegments = 8;
 #ifdef SCPT_SWITCH
 constexpr size_t kRingSize = 64u << 20;
-constexpr int kBuildThreads = 2;
+constexpr int kBuildThreads = 3;
 #else
 constexpr size_t kRingSize = 64u << 20;
 constexpr int kBuildThreads = 3;
@@ -471,9 +476,12 @@ private:
     VkShaderEXT MakeShader(vk::Stage stage, const char* entry, const void* code, size_t size, bool binary);
     bool Build(uint64_t hash, const std::string& hlsl, vk::Stage stage, const std::string& entry, Built& out);
     void Keep(uint64_t hash, const Built& b);
+    void Write(uint64_t hash, const Built& b);  // a record of shaders.vkb
     void LoadKept();
     void StartBuilders();
     void Builder();
+    void BuildAhead(uint32_t self, bool own);
+    void Urge(uint64_t hash);
     const Resolved& Shader(uint64_t key, vk::Stage stage, const std::string& (*gen)(void*), void* arg);
     void Request(Resolved& r, std::string hlsl, vk::Stage stage, const char* entry);
     bool Lookup(Resolved& r);
@@ -640,8 +648,14 @@ private:
         std::string hlsl;  // empty: make the kept binary
     };
     std::deque<Job> jobs_;
-    FILE* kept_file_ = nullptr;  // under build_lock_
+    std::mutex file_lock_;
+    FILE* kept_file_ = nullptr;  // under file_lock_
     size_t kept_ = 0, kept_failed_ = 0;
+    uint64_t asked_ = 0;  // under build_lock_: shaders built for a draw, not ahead of it
+    std::atomic<uint64_t> spirv_ns_{0}, driver_ns_{0};  // the builds' time, over the threads
+    std::unordered_map<uint64_t, uint32_t> ahead_now_;  // under build_lock_: those being built ahead, and by which thread
+    std::atomic<bool> playing_{false};                  // the last frame was a level's, not a menu's or loading screen's
+    size_t ahead_built_ = 0, ahead_known_ = 0;  // under build_lock_: the list's shaders (BuildAhead)
     Assembled asm_;
 
     Resolved blit_vs_, blit_ps_;
@@ -711,7 +725,15 @@ private:
     // where the render thread's time goes, by phase, logged with the frame rate
     enum Phase { kAssemble, kTextures, kTexUpload, kShaders, kBuildWait, kConstants, kStages, kState, kVertices,
                  kDraw, kRingWait, kClear, kCopy, kSync, kPresent, kSwap, kTargets, kKeys, kDrawAll, kPhases };
+    static constexpr const char* kNames[kPhases] = {"assemble", "textures", "tex upload", "shaders", "shader wait",
+                                                    "constants", "stages", "state", "vertices", "draw call",
+                                                    "ring wait", "clear", "copy", "sync", "present", "swap",
+                                                    "targets", "keys", "whole draws"};
     uint64_t phase_ticks_[kPhases] = {};
+    uint64_t frame_phases_[kPhases] = {};  // phase_ticks_ at the last present
+    uint64_t frame_draws_ = 0;             // draws_ then
+    std::chrono::steady_clock::time_point frame_t_{};
+    void NoteFrame();
     uint64_t tex_uploads_ = 0, tex_upload_bytes_ = 0;
     std::atomic<uint64_t> compiles_{0};
     // read some thirty times a draw: the counter itself on the Switch, where steady_clock goes through the C library
@@ -1203,10 +1225,13 @@ bool VkBackend::Build(uint64_t hash, const std::string& hlsl, vk::Stage stage, c
     out.stage = stage;
     out.entry = entry;
     if (!vk::CompileHlsl(hlsl, entry.c_str(), stage, spv)) return false;
+    auto t1 = std::chrono::steady_clock::now();
     if (stage == vk::Stage::Vertex) MarkPositionInvariant(spv.code);
     std::memcpy(out.locations, spv.locations, sizeof(out.locations));
     out.obj = MakeShader(stage, entry.c_str(), spv.code.data(), spv.code.size() * 4, false);
     if (!out.obj) return false;
+    spirv_ns_ += uint64_t(std::chrono::nanoseconds(t1 - t0).count());
+    driver_ns_ += uint64_t(std::chrono::nanoseconds(std::chrono::steady_clock::now() - t1).count());
     size_t n = 0;
     if (fn.vkGetShaderBinaryDataEXT(dev_.dev, out.obj, &n, nullptr) == VK_SUCCESS && n) {
         out.binary.resize(n);
@@ -1224,8 +1249,11 @@ bool VkBackend::Build(uint64_t hash, const std::string& hlsl, vk::Stage stage, c
 // shaders.vkb: the magic, the driver's binary UUID and version, then records: hash, stage, the 16 input locations,
 // the entry's length and name, the binary's length and the binary
 void VkBackend::Keep(uint64_t hash, const Built& b) {
-    std::lock_guard lock(build_lock_);
-    if (!kept_file_) return;
+    std::lock_guard lock(file_lock_);  // not the builds': a slow SD card would hold the render thread up
+    if (kept_file_) Write(hash, b);
+}
+
+void VkBackend::Write(uint64_t hash, const Built& b) {
     uint8_t stage = uint8_t(b.stage);
     uint8_t entry = uint8_t(b.entry.size());
     uint32_t n = uint32_t(b.binary.size());
@@ -1241,7 +1269,7 @@ void VkBackend::Keep(uint64_t hash, const Built& b) {
 
 void VkBackend::LoadKept() {
     std::string path = (port::HomeDir() / "shaders.vkb").string();
-    bool fresh = true;
+    bool fresh = true, cut = false;
     if (FILE* f = std::fopen(path.c_str(), "rb")) {
         char magic[8];
         uint8_t uuid[VK_UUID_SIZE];
@@ -1256,19 +1284,27 @@ void VkBackend::LoadKept() {
             uint8_t stage, entry;
             uint32_t n;
             Built b;
-            if (std::fread(&hash, 8, 1, f) != 1 || std::fread(&stage, 1, 1, f) != 1 ||
+            size_t got = std::fread(&hash, 1, 8, f);
+            if (!got) break;  // the end
+            cut = true;       // until the record is whole
+            if (got != 8 || std::fread(&stage, 1, 1, f) != 1 ||
                 std::fread(b.locations, 1, 16, f) != 16 || std::fread(&entry, 1, 1, f) != 1) break;
             b.entry.resize(entry);
             if (std::fread(b.entry.data(), 1, entry, f) != entry || std::fread(&n, 4, 1, f) != 1 || n > (16u << 20)) {
                 break;
             }
             b.binary.resize(n);
-            if (std::fread(b.binary.data(), 1, n, f) != n) break;  // a record cut short: the rest is lost
+            if (std::fread(b.binary.data(), 1, n, f) != n) break;
+            cut = false;
             b.stage = vk::Stage(stage);
             built_[hash] = std::move(b);
         }
         std::fclose(f);
     }
+    // a record cut short (the port closed while it was written): what comes after it could not be read, so the file is
+    // written again with the whole ones
+    if (cut) LOGI("vk: %s ended in half a shader, written again", path.c_str());
+    fresh |= cut;
     kept_file_ = std::fopen(path.c_str(), fresh ? "wb" : "ab");
     if (!kept_file_) {
         LOGW("vk: %s could not be written, shaders are not kept", path.c_str());
@@ -1280,6 +1316,8 @@ void VkBackend::LoadKept() {
         std::fwrite(&dev_.binary_version, 4, 1, kept_file_);
         std::fflush(kept_file_);
     }
+    if (cut)
+        for (auto& [hash, b] : built_) Write(hash, b);
     // the build threads make every kept shader before the draws ask for them
     for (auto& [hash, b] : built_) jobs_.push_back({hash, {}});
     kept_ = built_.size();
@@ -1287,6 +1325,10 @@ void VkBackend::LoadKept() {
 }
 
 void VkBackend::StartBuilders() {
+    gpu::shader_list::Start([this] {
+        { std::lock_guard lock(build_lock_); }  // a builder between its check and its wait gets the call too
+        build_cv_.notify_all();
+    });
     for (int i = 0; i < kBuildThreads; i++) {
         // glslang and the driver's compiler nest deep
         constexpr size_t kStack = 8u << 20;
@@ -1308,13 +1350,24 @@ void VkBackend::StartBuilders() {
 void VkBackend::Builder() {
     // below the render thread and the title's: a build may take its time, a frame may not
     SDL_SetThreadPriority(SDL_THREAD_PRIORITY_LOW);
+    // while a level is played the first thread is kept for the draws' shaders, the second goes on with the level's rows
+    // of the list alone and the third with all of it; in a menu or loading screen they all do
+    static std::atomic<int> threads{0};
+    const int role = threads++;
+    const uint32_t self = port::ThreadRef();
+    auto ahead = [&] { return (role != 0 || !playing_) && gpu::shader_list::Waiting(role == 1 && playing_); };
     auto t0 = std::chrono::steady_clock::now();
     for (;;) {
         Job job;
         Built b;
         {
             std::unique_lock lock(build_lock_);
-            build_cv_.wait(lock, [this] { return !jobs_.empty(); });
+            build_cv_.wait(lock, [&] { return !jobs_.empty() || ahead(); });
+            if (jobs_.empty()) {
+                lock.unlock();
+                BuildAhead(self, role == 1 && playing_);
+                continue;
+            }
             job = std::move(jobs_.front());
             jobs_.pop_front();
             auto it = built_.find(job.hash);
@@ -1336,7 +1389,10 @@ void VkBackend::Builder() {
             ok = b.obj != VK_NULL_HANDLE;
             if (!ok) kept_failed_++;
         } else {
+            // the render thread waits for this one
+            port::RaiseThread(self, true);
             ok = Build(job.hash, job.hlsl, b.stage, b.entry, b);
+            port::RaiseThread(self, false);
         }
         std::lock_guard lock(build_lock_);
         Built& to = built_[job.hash];
@@ -1357,6 +1413,51 @@ void VkBackend::Builder() {
     }
 }
 
+// one more shader of the list, unless a draw or an earlier start built it; the draws' own go first (Builder)
+void VkBackend::BuildAhead(uint32_t self, bool own) {
+    gpu::shader_list::Source src;
+    if (!gpu::shader_list::Take(src, own)) return;
+    vk::Stage stage = src.vertex ? vk::Stage::Vertex : vk::Stage::Pixel;
+    uint64_t hash = ShaderHash(src.hlsl, stage, "main");
+    bool fresh;
+    {
+        std::lock_guard lock(build_lock_);
+        auto [it, made] = built_.try_emplace(hash);
+        fresh = made;
+        if (fresh) {
+            it->second.state = Built::kBuilding;
+            it->second.stage = stage;
+            it->second.entry = "main";
+            ahead_now_[hash] = self;
+        }
+        ahead_known_ += !fresh;
+    }
+    if (fresh) {
+        Built b;
+        bool ok = Build(hash, src.hlsl, stage, "main", b);
+        std::lock_guard lock(build_lock_);
+        Built& to = built_[hash];
+        to.obj = b.obj;
+        std::memcpy(to.locations, b.locations, sizeof(to.locations));
+        to.state = ok ? Built::kReady : Built::kFailed;
+        ahead_built_++;
+        ahead_now_.erase(hash);
+        port::RaiseThread(self, false);  // a draw may have urged it
+        build_cv_.notify_all();
+    }
+    if (gpu::shader_list::Done()) {
+        std::lock_guard lock(build_lock_);
+        LOG_FIRST(4, "vk: shaders built ahead: %zu, and %zu of the list were there; %.0f ms in all to SPIR-V, %.0f ms in the driver",
+                  ahead_built_, ahead_known_, double(spirv_ns_) / 1e6, double(driver_ns_) / 1e6);
+    }
+}
+
+// a draw waits for a shader being built ahead: its thread no longer steps back for the others
+void VkBackend::Urge(uint64_t hash) {
+    std::lock_guard lock(build_lock_);
+    if (auto it = ahead_now_.find(hash); it != ahead_now_.end()) port::RaiseThread(it->second, true);
+}
+
 // a draw key's shader: the HLSL made, hashed and its build asked for on the key's first draw; null until built
 const Resolved& VkBackend::Shader(uint64_t key, vk::Stage stage, const std::string& (*gen)(void*), void* arg) {
     auto it = keys_.find(key);
@@ -1375,8 +1476,7 @@ const Resolved& VkBackend::Shader(uint64_t key, vk::Stage stage, const std::stri
 }
 
 void VkBackend::Request(Resolved& r, std::string hlsl, vk::Stage stage, const char* entry) {
-    uint64_t hash = Hash(hlsl.data(), hlsl.size(), uint64_t(stage) + 1);
-    r.hash = Hash(entry, std::strlen(entry), hash) | 1;
+    r.hash = ShaderHash(hlsl, stage, entry);
     std::unique_lock lock(build_lock_);
     // a new one is kKept without a binary: built from the HLSL below
     Built& b = built_[r.hash];
@@ -1405,6 +1505,7 @@ void VkBackend::Request(Resolved& r, std::string hlsl, vk::Stage stage, const ch
         b.stage = stage;
         b.entry = entry;
         if (app::Get().async_shaders) {
+            asked_++;
             jobs_.push_front({r.hash, std::move(hlsl)});
             build_cv_.notify_all();  // all: a draw may be waiting on it too (AwaitBudget)
         } else {
@@ -1492,9 +1593,12 @@ bool VkBackend::AwaitBudget(Resolved* vs, Resolved* ps) {
     using namespace std::chrono;
     constexpr milliseconds kMaxWait{3000};
     if (app::Get().shader_wait_ms == 0) return false;
+    auto timed = Time(kBuildWait);
     auto start = steady_clock::now(), until = start + kMaxWait;
+    uint64_t asked = asked_;  // (this thread's alone to change)
     for (Resolved* r : {vs, ps}) {
         if (r->obj || !r->hash) continue;
+        Urge(r->hash);
         std::unique_lock lock(build_lock_);
         build_cv_.wait_until(lock, until, [&] {
             auto it = built_.find(r->hash);
@@ -1503,7 +1607,10 @@ bool VkBackend::AwaitBudget(Resolved* vs, Resolved* ps) {
         lock.unlock();
         Lookup(*r);
     }
-    frame_wait_ns_ += uint64_t(duration_cast<nanoseconds>(steady_clock::now() - start).count());
+    uint64_t ns = uint64_t(duration_cast<nanoseconds>(steady_clock::now() - start).count());
+    frame_wait_ns_ += ns;
+    LOG_FIRST(100, "vk: a draw waited %.0f ms for its shaders %016llx %016llx (%llu asked for so far)", double(ns) / 1e6,
+              (unsigned long long)vs->hash, (unsigned long long)ps->hash, (unsigned long long)asked);
     return vs->obj && ps->obj;
 }
 
@@ -2417,11 +2524,16 @@ void VkBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t cou
         VertexGen vg{s, a, sh, {}};
         vs = &Shader(sh.vkey, vk::Stage::Vertex, [](void* p) -> const std::string& {
             auto* g = static_cast<VertexGen*>(p);
+            if (gpu::shader_list::Recording()) {
+                if (g->sh.prog) gpu::shader_list::RecordProgram(g->s.vs->program, g->a.regs, g->a.decode, g->sh.quad);
+                else gpu::shader_list::RecordFixed(g->a.regs, g->a.pretransformed, g->a.decode, g->sh.quad, g->sh.fk);
+            }
             return g->out = VertexHlsl(g->s, g->a, g->sh);
         }, &vg);
         PixelGen pg{pk, {}};
         ps = &Shader(sh.pkey ^ kPixelKeySalt, vk::Stage::Pixel, [](void* p) -> const std::string& {
             auto* g = static_cast<PixelGen*>(p);
+            if (gpu::shader_list::Recording()) gpu::shader_list::RecordPixel(g->pk);
             return g->out = PixelHlsl(g->pk);
         }, &pg);
         if ((!vs->obj || !ps->obj) && !AwaitBudget(const_cast<Resolved*>(vs), const_cast<Resolved*>(ps))) {
@@ -3116,6 +3228,33 @@ void VkBackend::CopyLate(Late& l, Target& t) {
     l.next = (slot + 1) % kLateSlots;
 }
 
+// a level's frames from a menu's and a loading screen's, and the long ones of a level logged with where their time went
+void VkBackend::NoteFrame() {
+    constexpr uint64_t kLevelDraws = 100;
+    constexpr double kLongMs = 80;
+    auto now = std::chrono::steady_clock::now();
+    double ms = std::chrono::duration<double, std::milli>(now - frame_t_).count();
+    bool was = playing_, level = draws_ - frame_draws_ >= kLevelDraws;
+    if (was && level && ms > kLongMs) {
+        char line[512];
+        int at = std::snprintf(line, sizeof(line), "vk: a frame of %.0f ms:", ms);
+        for (int i = 0; i < kPhases && at < int(sizeof(line)); i++)
+            if (double t = TicksToMs(phase_ticks_[i] - frame_phases_[i]); t >= 2)
+                at += std::snprintf(line + at, sizeof(line) - size_t(at), " %s %.0f", kNames[i], t);
+        LOG_FIRST(200, "%s", line);
+    }
+    frame_t_ = now;
+    frame_draws_ = draws_;
+    std::memcpy(frame_phases_, phase_ticks_, sizeof(frame_phases_));
+    if (level != was) {
+        {
+            std::lock_guard lock(build_lock_);
+            playing_ = level;
+        }
+        if (was) build_cv_.notify_all();
+    }
+}
+
 void VkBackend::CountFps() {
     fps_n_++;
     auto now = std::chrono::steady_clock::now();
@@ -3135,10 +3274,6 @@ void VkBackend::CountFps() {
         LOGR("vk: %.1f fps, %llu draws a frame (%llu waited for shaders), %zu targets, %zu textures, %zu shaders, "
              "%zu to build", double(app::g_fps), (unsigned long long)((draws_ - last_draws_) / frames),
              (unsigned long long)skipped_, targets_.size(), textures_.size(), keys_.size(), building);
-        static const char* const kNames[kPhases] = {"assemble", "textures", "tex upload", "shaders", "shader wait",
-                                                    "constants", "stages", "state", "vertices", "draw call",
-                                                    "ring wait", "clear", "copy", "sync", "present", "swap",
-                                                    "targets", "keys", "whole draws"};
         char line[512];
         int at = std::snprintf(line, sizeof(line), "vk: ms a frame:");
         for (int i = 0; i < kPhases && at < int(sizeof(line)); i++)
@@ -3151,9 +3286,9 @@ void VkBackend::CountFps() {
             LOGR("vk: the render thread ran on a CPU %.0f ms of %.0f ms (%.0f%%)", double(cpu - log_cpu_) / 1e6, wall,
                  100.0 * double(cpu - log_cpu_) / 1e6 / wall);
         log_cpu_ = cpu;
-        LOGR("vk: a frame: %.1f texture uploads (%.0f KB), %.2f shader compiles, %.1f targets changed size", double(tex_uploads_) / double(frames),
+        LOGR("vk: a frame: %.1f texture uploads (%.0f KB), %.2f shader compiles, %.1f targets changed size; %llu shaders built for a draw since the start", double(tex_uploads_) / double(frames),
              double(tex_upload_bytes_) / 1024.0 / double(frames), double(compiles_.exchange(0)) / double(frames),
-             double(reused_) / double(frames));
+             double(reused_) / double(frames), (unsigned long long)asked_);
         reused_ = 0;
         std::memset(phase_ticks_, 0, sizeof(phase_ticks_));
         tex_uploads_ = tex_upload_bytes_ = 0;
@@ -3587,6 +3722,7 @@ void VkBackend::Present(const Surface& front, bool pillarbox) {
     ReleaseOldTextures();
     ReleaseParked();
     CountFps();
+    NoteFrame();
 }
 
 }  // namespace

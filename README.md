@@ -158,9 +158,13 @@ Copy `scpt.nro` to `sdmc:/switch/scpt/` and the whole extracted disc to `sdmc:/s
 `Offline.xbe`; the launcher `default.xbe` starts it, and the port relaunches it for each mission), then start it from
 hbmenu with title takeover (hold R while starting a game); applet mode leaves too little memory.
 
-On the first start the shaders are built while you play: a draw waits for its shader, so the game stutters for a
-moment where something new appears (`shader_wait_ms = 0` in `scpt.toml` skips such draws instead: no stutter, but
-things blink in a moment later). They are kept on the SD card (`shaders.vkb`) and load at once from then on.
+On the first start the shaders are built: most of them ahead, in the menu, on the loading screens and in the background
+(`src/gpu/shader_list.inc` names them by hash). A draw whose shader is not there yet waits for it, so the game can
+stutter for a moment where something new appears (`shader_wait_ms = 0` in `scpt.toml` skips such draws instead: no
+stutter, but things blink in a moment later). They are kept on the SD card (`shaders.vkb`) and load at once from then on.
+
+To add shaders to the list (Linux build): `SCPT_SHADER_LIST=<level>.txt` records what a run draws with, or
+`tools/shader_list.py walk OUT_DIR` plays the levels by itself; `tools/shader_list.py merge FILE...` adds the records.
 
 Logging is off by default. To write the full log (and `boot.txt`) to `sdmc:/switch/scpt/logs/`, for a bug report
 for example, add `logging = true` to `sdmc:/switch/scpt/scpt.toml`. A crash still writes `crash.txt` either way.

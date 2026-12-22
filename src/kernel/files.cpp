@@ -17,6 +17,7 @@
 #include <cerrno>
 #endif
 
+#include "gpu/shader_list.h"
 #include "kernel/disc.h"
 #include "kernel/kernel.h"
 #include "kernel/exports.h"
@@ -466,6 +467,7 @@ uint32_t OpenOnDisc(const Disc::Entry* e, const std::string& name, uint32_t hand
     W32(handle_out, NewHandle(f));
     IoStatus(iosb, kSuccess, 1);
     LOG_FIRST(400, "open %s", name.c_str());
+    gpu::shader_list::OnFile(name);
     return kSuccess;
 }
 
@@ -639,6 +641,7 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
     W32(handle_out, NewHandle(f));
     IoStatus(iosb, kSuccess, info);
     LOG_FIRST(400, "open %s", name.c_str());
+    gpu::shader_list::OnFile(name);
     return kSuccess;
 }
 

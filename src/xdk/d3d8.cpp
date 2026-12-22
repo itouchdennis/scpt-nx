@@ -21,6 +21,7 @@
 #include "app/app.h"
 #include "game/console.h"
 #include "gpu/backend.h"
+#include "gpu/shader_list.h"
 #include "gpu/texture.h"
 #include "gpu/vertex.h"
 #include "xdk/d3d8.h"
@@ -787,6 +788,7 @@ HLE_STDCALL(D3DDevice_CreateVertexShader, 4) {
         uint32_t n = hdr >> 16;
         for (uint32_t i = 0; i < n * 4; i++) vs->program.push_back(R32(func + 4 + i * 4));
     }
+    gpu::shader_list::OnVertexProgram(vs->program);
     gpu::ParseDeclaration(*vs);
     uint32_t rec = mem::AllocSystem(16, 16);
     vs->handle = rec | 1;
@@ -875,6 +877,7 @@ HLE_STDCALL(D3DDevice_CreatePixelShader, 2) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     auto ps = std::make_shared<gpu::PixelShader>();
     std::memcpy(ps->def, HostPtr(a[0]), sizeof(ps->def));
+    gpu::shader_list::OnPixelShader(ps->def);
     uint32_t rec = mem::AllocSystem(16, 16);
     ps->handle = rec;
     g_ps[rec] = ps;

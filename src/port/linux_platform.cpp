@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "core/log.h"
+#include "gpu/shader_list.h"
 #include "port/port.h"
 
 namespace port {
@@ -78,6 +79,8 @@ void SetBootLog(bool) {}
 
 size_t ThreadStackSize() { return 64u << 20; }
 void ThreadStarted() {}
+uint32_t ThreadRef() { return 0; }
+void RaiseThread(uint32_t, bool) {}
 uint64_t ThreadCpuNs() {
     timespec ts{};
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
@@ -85,12 +88,14 @@ uint64_t ThreadCpuNs() {
 }
 
 void Exit(int code) {
+    gpu::shader_list::Stop();
     logx::Flush();
     std::_Exit(code);
 }
 
 // exec the image's executable beside this one, the arguments kept and --relaunched added
 void Relaunch(const char* exe, const std::string& extra) {
+    gpu::shader_list::Stop();  // no build cut off in the middle
     logx::Flush();
     // the executables are lower case here: scpt, scpt_versus
     std::string name = exe;

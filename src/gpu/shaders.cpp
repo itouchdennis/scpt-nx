@@ -540,6 +540,36 @@ uint64_t Hash(const void* p, size_t n, uint64_t h) {
     return mix(seed ^ k0, uint64_t(n) ^ k1);
 }
 
+void SetCombiners(const uint32_t* d, PixelKey& k) {
+    k.programmable = 1;
+    k.count = d[53];
+    for (int i = 0; i < 8; i++) {
+        k.a_in[i] = d[i];
+        k.a_out[i] = d[26 + i];
+        k.rgb_in[i] = d[34 + i];
+        k.rgb_out[i] = d[45 + i];
+    }
+    k.final_abcd = d[8];
+    k.final_efg = d[9];
+    k.dot_mapping = d[55];
+    k.input_texture = d[56];
+    k.compare_mode = d[42];
+}
+
+void CopyCombiners(const PixelKey& from, PixelKey& k) {
+    k.programmable = from.programmable;
+    k.count = from.count;
+    std::memcpy(k.a_in, from.a_in, sizeof(k.a_in));
+    std::memcpy(k.a_out, from.a_out, sizeof(k.a_out));
+    std::memcpy(k.rgb_in, from.rgb_in, sizeof(k.rgb_in));
+    std::memcpy(k.rgb_out, from.rgb_out, sizeof(k.rgb_out));
+    k.final_abcd = from.final_abcd;
+    k.final_efg = from.final_efg;
+    k.dot_mapping = from.dot_mapping;
+    k.input_texture = from.input_texture;
+    k.compare_mode = from.compare_mode;
+}
+
 PixelKey MakePixelKey(const State& s, const TexInfo tex[4]) {
     PixelKey k;
     std::memset(&k, 0, sizeof(k));
@@ -551,17 +581,7 @@ PixelKey MakePixelKey(const State& s, const TexInfo tex[4]) {
     k.alphatest = s.simple[kMAlphaTestEnable >> 2] != 0;
     k.two_sided = s.rs[kRsTwoSidedLighting] != 0;
     if (s.ps) {
-        const uint32_t* d = s.ps->def;
-        k.programmable = 1;
-        k.count = d[53];
-        for (int i = 0; i < 8; i++) {
-            k.a_in[i] = d[i];
-            k.a_out[i] = d[26 + i];
-            k.rgb_in[i] = d[34 + i];
-            k.rgb_out[i] = d[45 + i];
-        }
-        k.final_abcd = d[8];
-        k.final_efg = d[9];
+        SetCombiners(s.ps->def, k);
         // the stage modes follow the bound textures, as D3D's lazy shader stage setup does
         uint32_t modes = s.rs[kRsPsTextureModes];
         for (int i = 0; i < 4; i++) {
@@ -572,9 +592,6 @@ PixelKey MakePixelKey(const State& s, const TexInfo tex[4]) {
             else if (m == 0xD || m == 0xE) m = t.kind == kTexCube ? 0xE : 0xD;
             k.tex_modes |= m << (i * 5);
         }
-        k.dot_mapping = d[55];
-        k.input_texture = d[56];
-        k.compare_mode = d[42];
         return k;
     }
     // the console's fixed function stages sample 2D textures projected (q divides); D3D keeps q at 1 for its own vertex

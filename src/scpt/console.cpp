@@ -113,7 +113,7 @@ std::string Lower(std::string_view v) {
     return s;
 }
 
-// the host's own commands: !find <class text>, !lights [distance], !tp x y z, !rot pitch yaw, !where
+// the host's own commands: !find <class text> [most], !lights [distance], !tp x y z, !rot pitch yaw, !where
 void HostCommand(X86Context& ctx, uint32_t pc, const std::string& line) {
     std::istringstream in(line.substr(1));
     std::string op;
@@ -124,8 +124,10 @@ void HostCommand(X86Context& ctx, uint32_t pc, const std::string& line) {
         std::string what;
         in >> what;
         what = Lower(what);
-        int shown = 0;
-        for (uint32_t i = 0, n = ue::ObjectCount(); i < n && shown < 80; i++) {
+        int shown = 0, most = 80;
+        in >> most;
+        if (most <= 0) most = 80;
+        for (uint32_t i = 0, n = ue::ObjectCount(); i < n && shown < most; i++) {
             uint32_t obj = ue::ObjectAt(i);
             if (!obj || !ue::Valid(obj)) continue;
             uint32_t cls = ue::ObjectClass(obj);

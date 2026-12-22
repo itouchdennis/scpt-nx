@@ -57,6 +57,11 @@ Adressen und Offsets (wie unten) sind eigene Analyse und ok.
 - **Nachtrag (v0.4.4):** 50 ms pro Frame reichten nicht: bei neuem Spiel oder Relaunch kommen mehrere Builds auf
   einmal, Sam blinkte trotzdem. Jetzt wartet der Draw, bis der Shader fertig ist (max. 3 s gegen hängende Builds);
   `shader_wait_ms = 0` überspringt wie früher. Lehre: lieber ruckeln als flackern.
+- **Nachtrag (v0.4.6):** Gegen das Ruckeln werden die Shader vorgebaut (`src/gpu/shader_list.*`): Liste aus Hashes und
+  Zeichenzustand je Level, aufgenommen mit `tools/shader_list.py`. Lehren: ein Thread bleibt im Level für wartende
+  Draws frei und baut sie mit hoher Priorität, die Liste baut mit der niedrigsten; auf die SD-Karte nie unter dem Lock
+  schreiben, den der Render-Thread braucht; ein automatischer Lauf fand nur etwa 3/4 der Shader des ersten Levels, den
+  Rest lieferte der Cache eines echten Spiels.
 
 ### Visibility-Tests
 - Liefen über Occlusion Queries, das war ok. Nicht durch Konstanten ersetzen, sonst verschwinden Lens Flares und Licht.

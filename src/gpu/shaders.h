@@ -41,6 +41,9 @@ struct PixelKey {
 uint64_t Hash(const void* p, size_t n, uint64_t h = 1469598103934665603ull);
 
 PixelKey MakePixelKey(const State& s, const TexInfo tex[4]);
+// the part of a key a D3DPIXELSHADERDEF alone gives, and that part of another key
+void SetCombiners(const uint32_t* def, PixelKey& k);
+void CopyCombiners(const PixelKey& from, PixelKey& k);
 
 // vertex program microcode to HLSL, regs is the bit mask of v registers the draw supplies
 // decode: VertexDecode per register, 4 bits each, for elements the input assembler hands over raw

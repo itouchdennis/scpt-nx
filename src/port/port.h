@@ -35,6 +35,9 @@ void TakeCore(int core);
 inline std::atomic<uint64_t> g_pace_spin_ns{0};
 // the calling thread's time on a CPU so far, in ns (0 where unknown): set against wall time it shows waiting for a core
 uint64_t ThreadCpuNs();
+// a thread for RaiseThread, from itself; and its priority: above the title's threads, or below them all (Switch)
+uint32_t ThreadRef();
+void RaiseThread(uint32_t thread, bool above);
 // the log goes to stderr too: always on Linux, on the Switch when started by nxlink -s (stderr is the PC then)
 bool LogToStderr();
 // a step of the start reached, written to boot.txt at once on the Switch (no-op elsewhere): what the log cannot

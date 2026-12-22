@@ -24,6 +24,7 @@
 
 #include "core/log.h"
 #include "cpu/x86_context.h"
+#include "gpu/shader_list.h"
 #include "kernel/kernel.h"
 #include "port/port.h"
 
@@ -436,6 +437,9 @@ void TakeCore(int core) {
     LOGR("threads: core %d for this thread alone%s", core, R_SUCCEEDED(rc) ? "" : " (refused)");
 }
 
+uint32_t ThreadRef() { return threadGetCurHandle(); }
+void RaiseThread(uint32_t thread, bool above) { svcSetThreadPriority(thread, above ? kOwnerPriority : 0x3B); }
+
 uint64_t ThreadCpuNs() {
     u64 ticks = 0;
     if (R_FAILED(svcGetInfo(&ticks, InfoType_ThreadTickCount, CUR_THREAD_HANDLE, u64(-1)))) return 0;
@@ -716,6 +720,7 @@ void ServiceRelaunch() {
 // the game is done (its Exit, HalReturnToFirmware) or cannot go on: back to the HOME menu, the way a relaunch leaves.
 // The main thread does it when it can (its event loop looks every 2 ms), as for Relaunch
 void Exit(int code) {
+    gpu::shader_list::Stop();
     LOGI("exit (%d): leaving for the HOME menu", code);
     Breadcrumb("exit");
     logx::Flush();
@@ -731,6 +736,7 @@ void Exit(int code) {
 // hbloader starts the image's NRO after this one exits: sdmc:/switch/scpt/scpt.nro for default.xbe,
 // and the same NRO for default.xbe, the launcher
 void Relaunch(const char* exe, const std::string& extra) {
+    gpu::shader_list::Stop();  // no build cut off in the middle
     std::string name = exe;
     for (char& c : name) c = char(std::tolower(uint8_t(c)));
     std::string path = (kHome / (name + ".nro")).string();
