@@ -117,6 +117,13 @@ VkSamplerAddressMode Address(uint32_t v) {
     }
 }
 
+// a traced frame's textures and its screen after every draw too: too much for the console's SD card
+#ifdef SCPT_SWITCH
+constexpr bool kTraceAll = false;
+#else
+constexpr bool kTraceAll = true;
+#endif
+
 // the frame SCPT_DRAW_TRACE names, or the one after F9 was pressed
 std::atomic<uint64_t> g_trace_frame{[] {
     const char* e = std::getenv("SCPT_DRAW_TRACE");
@@ -226,6 +233,7 @@ struct Target {
     uint64_t epoch = 0;          // last lock seen
     uint64_t sig = 0;            // guest memory as last matched
     bool drawn = false;          // the GPU wrote it since the last readback
+    bool dumped = false;         // a trace wrote it to a file since
     uint64_t wseq = 0;           // the backend's write count when the GPU last wrote it (Mark)
     uint64_t cpu_epoch = 0;      // the CPU writes' epoch then (DirtyEpochNow): a later one at its address is newer
     bool fixed = false;          // the shadow map: the console's size at any render scale
@@ -452,10 +460,12 @@ private:
                      uint32_t d, uint32_t row_texels);
     vk::Buffer& Readback(VkDeviceSize bytes);
     bool ReadTarget(Target& t, std::vector<uint8_t>& px);
+    void DumpDepth(Target& t, const char* name);
     vk::Image* Scratch(uint32_t w, uint32_t h);
     vk::Image* GuestSized(Target& t);
     void Blit(const vk::Image& src, uint32_t sw, uint32_t sh, const vk::Image& dst, uint32_t dw, uint32_t dh);
     void ApplyRenderScale();
+    void ReleaseParked();
 
     // shaders
     VkShaderEXT MakeShader(vk::Stage stage, const char* entry, const void* code, size_t size, bool binary);
@@ -483,6 +493,7 @@ private:
         t->drawn = true;
         t->wseq = ++wseq_;
         t->cpu_epoch = DirtyEpochNow();
+        t->dumped = false;
     }
     Target* AliasTarget(const TextureDesc& d, const FormatInfo& fi, Target& src, bool screen = false);
     // SMAA's blend of the frame t holds, null when it cannot run (its shaders failed)
@@ -598,6 +609,14 @@ private:
     bool vin_set_ = false;
 
     std::unordered_map<uint64_t, Target> targets_;
+    // the images of targets whose address was drawn to at another size since, kept for that size's return: the shadow
+    // maps of two lights in one frame lie at one address in two sizes, which made and freed both images every frame
+    struct Parked {
+        vk::Image img;
+        uint64_t frame = 0;  // presents_ when parked
+    };
+    std::map<std::pair<uint64_t, uint64_t>, Parked> parked_;  // TargetKey, the host's size
+    uint32_t reused_ = 0;                                     // since the last statistics
     // colour targets sampled as depth and depth targets as colour (AliasTarget): their bytes reinterpreted
     struct Alias {
         Target t;
@@ -1052,6 +1071,38 @@ bool VkBackend::ReadTarget(Target& t, std::vector<uint8_t>& px) {
     WaitSerial(Submit());
     px.assign(rb.mem.map, rb.mem.map + bytes);
     return true;
+}
+
+// diagnostic: a depth target's depth as 16 bit grey
+void VkBackend::DumpDepth(Target& t, const char* name) {
+    if (dev_.depth_format != VK_FORMAT_D32_SFLOAT_S8_UINT && dev_.depth_format != VK_FORMAT_D32_SFLOAT) return;
+    VkDeviceSize bytes = VkDeviceSize(t.w) * t.h * 4;
+    vk::Buffer& rb = Readback(bytes);
+    if (!rb.buffer || !rb.mem.map) return;
+    Outside();
+    VkBufferImageCopy r{};
+    r.imageSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
+    r.imageExtent = {t.w, t.h, 1};
+    fn.vkCmdCopyImageToBuffer(Cmd(), t.img.image, VK_IMAGE_LAYOUT_GENERAL, rb.buffer, 1, &r);
+    VkMemoryBarrier host{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    host.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    host.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+    fn.vkCmdPipelineBarrier(Cmd(), VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &host, 0, nullptr,
+                            0, nullptr);
+    WaitSerial(Submit());
+    std::vector<uint8_t> out(size_t(bytes / 2));
+    for (size_t i = 0; i < size_t(bytes / 4); i++) {
+        float z;
+        std::memcpy(&z, rb.mem.map + i * 4, 4);
+        uint16_t v = uint16_t(std::clamp(z, 0.0f, 1.0f) * 65535.0f);
+        out[i * 2] = uint8_t(v >> 8), out[i * 2 + 1] = uint8_t(v);
+    }
+    std::filesystem::create_directories("dumps");
+    if (FILE* f = std::fopen(name, "wb")) {
+        std::fprintf(f, "P5\n%u %u\n65535\n", t.w, t.h);
+        std::fwrite(out.data(), 1, out.size(), f);
+        std::fclose(f);
+    }
 }
 
 // an image of this size for a target at the console's size, kept for the next one
@@ -1758,9 +1809,25 @@ void VkBackend::ReleaseTarget(std::unordered_map<uint64_t, Target>::iterator it)
         cur_rt_ = cur_ds_ = nullptr;
     }
     if (bound_rt_ == &t || bound_ds_ == &t) bound_rt_ = bound_ds_ = nullptr;
-    Retire(t.img);
     Retire(t.fb);
+    Parked& p = parked_[{it->first, uint64_t(t.w) << 32 | t.h}];
+    Retire(p.img);
+    p.img = std::move(t.img);
+    p.frame = presents_;
     targets_.erase(it);
+}
+
+// parked images no size came back for in a while go
+void VkBackend::ReleaseParked() {
+    constexpr uint64_t kKeptFrames = 120;
+    for (auto it = parked_.begin(); it != parked_.end();) {
+        if (it->second.frame + kKeptFrames < presents_) {
+            Retire(it->second.img);
+            it = parked_.erase(it);
+        } else {
+            ++it;
+        }
+    }
 }
 
 Target* VkBackend::FindTarget(const Surface& s, bool depth) {
@@ -1794,14 +1861,23 @@ Target* VkBackend::EnsureTarget(const Surface& s, bool depth) {
     t.w = std::max(1u, uint32_t(std::lround(float(t.gw) * sc)));
     t.h = std::max(1u, uint32_t(std::lround(float(t.gh) * sc)));
     VkImageUsageFlags use = depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-    if (!dev_.CreateImage(t.img, depth ? dev_.depth_format : kColourFormat, t.w, t.h, 1, 1, 1, use)) return nullptr;
+    auto kept = parked_.find({key, uint64_t(t.w) << 32 | t.h});
+    bool reused = kept != parked_.end();
+    if (reused) {
+        t.img = std::move(kept->second.img);
+        parked_.erase(kept);
+        reused_++;
+    } else if (!dev_.CreateImage(t.img, depth ? dev_.depth_format : kColourFormat, t.w, t.h, 1, 1, 1, use)) {
+        return nullptr;
+    }
     t.data = data;
     t.bytes = depth ? gw * gh * 4 : GuestPitch(gw) * gh;
     t.epoch = DirtyEpoch(data);
     t.sig = MemSig(data, t.bytes);
     Target& ref = targets_[key] = std::move(t);
     // a new target starts cleared, as d3d12.cpp's
-    InitLayout(ref.img);
+    if (reused) Outside();
+    else InitLayout(ref.img);
     VkImageSubresourceRange all{ref.img.aspect, 0, 1, 0, 1};
     if (depth) {
         VkClearDepthStencilValue z{1.0f, 0};
@@ -2458,10 +2534,19 @@ void VkBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t cou
                     WriteDump(name, rt->second.gw, rt->second.gh, px, rt->second.gw * 4, true);
                 }
             }
+            // a shadow map as the draw samples it, once per time it was drawn: dumps/zsamp_<draw>_<addr>_<w>x<h>.pgm
+            auto zt = targets_.find(TargetKey(d.data, true));
+            if (zt != targets_.end() && zt->second.gw != guest_w_ && !zt->second.dumped) {
+                zt->second.dumped = true;
+                char name[80];
+                std::snprintf(name, sizeof(name), "dumps/zsamp_%03llu_%08X_%ux%u.pgm", (unsigned long long)idx_in_frame,
+                              d.data, zt->second.gw, zt->second.gh);
+                DumpDepth(zt->second, name);
+            }
             // the texture as the renderer decodes it, once: dumps/tex_<addr>_<w>x<h>.ppm
             const FormatInfo& tf = Format(d.format);
             // DXT as it is: dumps/tex_<addr>_<w>x<h>.dds
-            if (tf.compressed && std::find(dumped.begin(), dumped.end(), d.data) == dumped.end()) {
+            if (kTraceAll && tf.compressed && std::find(dumped.begin(), dumped.end(), d.data) == dumped.end()) {
                 dumped.push_back(d.data);
                 std::filesystem::create_directories("dumps");
                 char name[64];
@@ -2480,7 +2565,7 @@ void VkBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t cou
                     std::fclose(f);
                 }
             }
-            if (!tf.compressed && !tf.depth && tf.host == Host::BGRA8 &&
+            if (kTraceAll && !tf.compressed && !tf.depth && tf.host == Host::BGRA8 &&
                 std::find(dumped.begin(), dumped.end(), d.data) == dumped.end()) {
                 dumped.push_back(d.data);
                 std::vector<uint8_t> px;
@@ -2501,11 +2586,13 @@ void VkBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t cou
             std::string st;
             for (int t = 0; t < 4; t++) {
                 const auto& ts = s.tss[size_t(t)];
-                if (ts[kTssColorOp] <= 1) break;
+                // (a pixel shader's stages have no colour op of their own)
+                if (ts[kTssColorOp] <= 1 && !(sh.prog && s.textures[size_t(t)])) break;
                 const auto& m = s.transforms[16 + size_t(t)];
-                char b[200];
-                std::snprintf(b, sizeof(b), " st%d addr %u/%u index %X flags %X tm %g %g %g %g / %g %g %g %g / %g %g", t,
-                              ts[kTssAddressU], ts[kTssAddressV], ts[kTssTexCoordIndex], ts[kTssTextureTransformFlags],
+                char b[240];
+                std::snprintf(b, sizeof(b), " st%d addr %u/%u border %08X filter %u/%u/%u index %X flags %X tm %g %g %g %g / %g %g %g %g / %g %g", t,
+                              ts[kTssAddressU], ts[kTssAddressV], ts[kTssBorderColor], ts[kTssMagFilter], ts[kTssMinFilter],
+                              ts[kTssMipFilter], ts[kTssTexCoordIndex], ts[kTssTextureTransformFlags],
                               double(m[0]), double(m[1]), double(m[4]), double(m[5]), double(m[8]), double(m[9]),
                               double(m[12]), double(m[13]), double(m[2]), double(m[6]));
                 st += b;
@@ -2779,7 +2866,7 @@ void VkBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t cou
         }
     }
     // diagnostic: in a traced frame, the colour target after each draw into it: dumps/step_<draw>_<addr>.ppm
-    if (g_trace_frame && presents_ == g_trace_frame && bound_rt_ && !bound_rt_->depth) {
+    if (kTraceAll && g_trace_frame && presents_ == g_trace_frame && bound_rt_ && !bound_rt_->depth) {
         std::vector<uint8_t> px;
         if (ReadTarget(*bound_rt_, px)) {
             char name[64];
@@ -3064,8 +3151,10 @@ void VkBackend::CountFps() {
             LOGR("vk: the render thread ran on a CPU %.0f ms of %.0f ms (%.0f%%)", double(cpu - log_cpu_) / 1e6, wall,
                  100.0 * double(cpu - log_cpu_) / 1e6 / wall);
         log_cpu_ = cpu;
-        LOGR("vk: a frame: %.1f texture uploads (%.0f KB), %.2f shader compiles", double(tex_uploads_) / double(frames),
-             double(tex_upload_bytes_) / 1024.0 / double(frames), double(compiles_.exchange(0)) / double(frames));
+        LOGR("vk: a frame: %.1f texture uploads (%.0f KB), %.2f shader compiles, %.1f targets changed size", double(tex_uploads_) / double(frames),
+             double(tex_upload_bytes_) / 1024.0 / double(frames), double(compiles_.exchange(0)) / double(frames),
+             double(reused_) / double(frames));
+        reused_ = 0;
         std::memset(phase_ticks_, 0, sizeof(phase_ticks_));
         tex_uploads_ = tex_upload_bytes_ = 0;
         skipped_ = 0;
@@ -3494,6 +3583,7 @@ void VkBackend::Present(const Surface& front, bool pillarbox) {
     }
     Collect();
     ReleaseOldTextures();
+    ReleaseParked();
     CountFps();
 }
 

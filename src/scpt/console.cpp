@@ -6,6 +6,7 @@
 // (ms), "!hold LT 1500", "!stick <lx> <ly> <rx> <ry> <ms>" (-1..1), "!wait <ms>".
 #include "game/console.h"
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -34,6 +35,7 @@ namespace {
 
 std::mutex g_lock;
 std::vector<std::string> g_queue;   // under g_lock
+std::atomic<uint16_t> g_pad_buttons{0};  // port 0's as the game reads them
 
 // the scripted pad: one step at a time, a command step runs at once
 struct Step {
@@ -49,7 +51,7 @@ bool g_step_started = false;
 
 Step Parse(const std::string& line) {
     Step st;
-    if (line.rfind("!funcs", 0) == 0 || line.rfind("!call", 0) == 0 || line.rfind("!peek", 0) == 0 || line.rfind("!trace", 0) == 0 || line.rfind("!withbool", 0) == 0 || line.rfind("!props", 0) == 0 || line.rfind("!classes", 0) == 0 || line.rfind("!find", 0) == 0 || line.rfind("!tp", 0) == 0 || line.rfind("!rot", 0) == 0 ||
+    if (line.rfind("!funcs", 0) == 0 || line.rfind("!call", 0) == 0 || line.rfind("!peek", 0) == 0 || line.rfind("!trace", 0) == 0 || line.rfind("!withbool", 0) == 0 || line.rfind("!props", 0) == 0 || line.rfind("!classes", 0) == 0 || line.rfind("!find", 0) == 0 || line.rfind("!lights", 0) == 0 || line.rfind("!tp", 0) == 0 || line.rfind("!rot", 0) == 0 ||
         line.rfind("!where", 0) == 0) {
         st.command = line;  // a host command, run at its turn like a console command
         return st;
@@ -66,6 +68,7 @@ Step Parse(const std::string& line) {
             if (b == kDigital[i]) st.buttons = uint16_t(1u << i);
             if (b == kAnalog[i]) st.analog[i] = 255;
         }
+        if (b == "STICKS") st.buttons = 0xC0;  // both held in
         if (!st.ms) st.ms = 200;
     } else if (op == "stick") {
         in >> st.lx >> st.ly >> st.rx >> st.ry >> st.ms;
@@ -110,7 +113,7 @@ std::string Lower(std::string_view v) {
     return s;
 }
 
-// the host's own commands: !find <class text>, !tp x y z, !rot pitch yaw, !where
+// the host's own commands: !find <class text>, !lights [distance], !tp x y z, !rot pitch yaw, !where
 void HostCommand(X86Context& ctx, uint32_t pc, const std::string& line) {
     std::istringstream in(line.substr(1));
     std::string op;
@@ -137,6 +140,38 @@ void HostCommand(X86Context& ctx, uint32_t pc, const std::string& line) {
             shown++;
         }
         LOGI("console: find %s: %d shown", what.c_str(), shown);
+    } else if (op == "lights") {  // !lights [distance]: the lit light actors that near Sam, how they shine and change
+        float reach = 0;
+        in >> reach;
+        uint32_t ploc = pawn ? ue::PropertyOffset(ue::ObjectClass(pawn), "Location") : ~0u;
+        float sx = 0, sy = 0;
+        if (ploc != ~0u) sx = F32(pawn + ploc), sy = F32(pawn + ploc + 4);
+        int shown = 0;
+        for (uint32_t i = 0, n = ue::ObjectCount(); i < n; i++) {
+            uint32_t obj = ue::ObjectAt(i);
+            if (!obj || !ue::Valid(obj)) continue;
+            uint32_t cls = ue::ObjectClass(obj);
+            std::string_view cname = ue::NameText(ue::ObjectName(cls));
+            if (cname.find("Light") == std::string_view::npos) continue;
+            std::string_view oname = ue::NameText(ue::ObjectName(obj));
+            if (oname.rfind("Default__", 0) == 0) continue;
+            uint32_t loc = ue::PropertyOffset(cls, "Location"), type = ue::PropertyOffset(cls, "LightType"),
+                     rot = ue::PropertyOffset(cls, "Rotation");
+            if (loc == ~0u || type == ~0u || rot == ~0u) continue;
+            // LightType, Effect, Brightness, Hue, Saturation, Radius, Period, Phase, Cone: bytes in a row
+            uint32_t a = R32(obj + type), b = R32(obj + type + 4);
+            if (!(a & 0xFF)) continue;
+            float x = F32(obj + loc), y = F32(obj + loc + 4), z = F32(obj + loc + 8);
+            float d = std::sqrt((x - sx) * (x - sx) + (y - sy) * (y - sy));
+            if (reach > 0 && d > reach) continue;
+            LOGI("console: light %08X %.*s (%.*s) at %.0f %.0f %.0f, %.0f away, pitch %d yaw %d, type %u effect %u "
+                 "brightness %u hue %u saturation %u radius %u period %u phase %u",
+                 obj, int(oname.size()), oname.data(), int(cname.size()), cname.data(), x, y, z, d,
+                 int(R32(obj + rot)), int(R32(obj + rot + 4)), a & 0xFF, a >> 8 & 0xFF, a >> 16 & 0xFF, a >> 24,
+                 b & 0xFF, b >> 8 & 0xFF, b >> 16 & 0xFF, b >> 24);
+            shown++;
+        }
+        LOGI("console: %d lights", shown);
     } else if (op == "props") {  // !props <hex object> [name text]: its properties (own and parents'), one a line
         std::string hex, filter;
         in >> hex >> filter;
@@ -483,10 +518,36 @@ void LogWhere() {
          map.c_str(), p[0], p[1], p[2], p[3], p[4], p[0], p[1], p[2], p[3], p[4]);
 }
 
+// show_position's trace: both sticks held in for a second write the next frame's draws, its shadow maps (dumps/) and
+// the lights near Sam into the log, for a picture that is wrong on the console only
+void TraceButtons() {
+    using clock = std::chrono::steady_clock;
+    static clock::time_point since{}, shown{};
+    static bool held = false, done = false;
+    if (!app::Get().show_position) return;
+    clock::time_point now = clock::now();
+    bool both = (g_pad_buttons.load() & 0xC0) == 0xC0;
+    if (both && !held) since = now, done = false;
+    held = both;
+    if (both && !done && now - since > std::chrono::seconds(1)) {
+        done = true;
+        shown = now;
+        gpu::g_trace_request = true;
+        LOGI("console: trace requested with the sticks");
+        std::lock_guard lock(g_lock);
+        for (const char* l : {"!where", "!lights 1500"}) g_steps.push_back(Parse(l));
+    }
+    if (shown != clock::time_point{} && now - shown < std::chrono::seconds(4)) {
+        std::lock_guard lock(app::g_debug_mu);
+        app::g_debug_text = "TRACE WRITTEN TO THE LOG";
+    }
+}
+
 void ConsoleTick(X86Context& ctx) {
     ReadScript();
     AutoExec();
     LogWhere();
+    TraceButtons();
     // the script: commands at their turn, pad steps until their time is up
     for (;;) {
         Step st;
@@ -516,6 +577,7 @@ void ConsoleTick(X86Context& ctx) {
 // the scripted pad step's buttons and sticks over port 0's
 void ScriptPad(input::Pad& pad) {
     ReadScript();
+    g_pad_buttons = pad.buttons;
     std::lock_guard lock(g_lock);
     AdvancePad();
     if (g_steps.empty() || !g_step_started || !g_steps.front().command.empty()) return;
@@ -525,6 +587,7 @@ void ScriptPad(input::Pad& pad) {
     auto axis = [](float v) { return int16_t(std::clamp(v, -1.0f, 1.0f) * 32767.0f); };
     if (st.lx || st.ly) pad.lx = axis(st.lx), pad.ly = axis(st.ly);
     if (st.rx || st.ry) pad.rx = axis(st.rx), pad.ry = axis(st.ry);
+    g_pad_buttons = pad.buttons;
 }
 
 }  // namespace scpt
