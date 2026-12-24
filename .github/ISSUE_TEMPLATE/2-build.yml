@@ -1,0 +1,116 @@
+name: Problem with building or starting
+description: The build script stops with an error, or the game does not start.
+labels:
+- bug
+body:
+- type: markdown
+  attributes:
+    value: |
+      Thanks for reporting! For problems **while playing**, please use the form "Problem in the game". German is fine too.
+
+      The steps are in [How to build](https://github.com/itouchdennis/scpt-nx/blob/main/docs/HOW_TO_BUILD.md). There are no prebuilt NROs, and requests for one, for game files or for keys are closed.
+- type: dropdown
+  id: where
+  attributes:
+    label: Where does it fail?
+    options:
+    - Building the NRO on the computer
+    - Copying it to the SD card
+    - Starting the game on the Switch
+    - Updating from an older version
+    - Something else
+  validations:
+    required: true
+- type: textarea
+  id: what
+  attributes:
+    label: What happens?
+    description: What you did, step by step, and where it stopped.
+  validations:
+    required: true
+- type: textarea
+  id: output
+  attributes:
+    label: The error message
+    description: 'The **whole** output of the script as text, not only the last line: the real error is often further up. On Windows: right-click in the window, Select All, copy, paste here. Or attach it as a `.txt` file.'
+- type: textarea
+  id: pictures
+  attributes:
+    label: Screenshots
+    description: Of the error message, or a photo of the Switch's screen.
+- type: input
+  id: version
+  attributes:
+    label: Version of the port
+    description: The Homebrew Menu shows it beside the game. If you built from the source yourself, add the commit.
+    placeholder: e.g. v0.4.7
+  validations:
+    required: true
+- type: dropdown
+  id: os
+  attributes:
+    label: Computer
+    options:
+    - Windows 11
+    - Windows 10
+    - Linux
+    - macOS
+    - Not relevant
+  validations:
+    required: true
+- type: dropdown
+  id: method
+  attributes:
+    label: How do you build?
+    options:
+    - build-nro-windows.bat
+    - build-nro-docker.sh
+    - build-nro.sh (without Docker)
+    - By hand, as in the README
+    - Not relevant
+  validations:
+    required: true
+- type: input
+  id: docker
+  attributes:
+    label: Docker version, free disk space and memory
+    description: '`docker --version` shows the version.'
+    placeholder: e.g. Docker Desktop 4.50, 60 GB free, 16 GB of memory
+- type: input
+  id: source
+  attributes:
+    label: What you build from
+    description: Only the kind and region of your copy, for example an Xbox disc image (`.iso`). **Do not attach it.**
+    placeholder: e.g. USA release, .iso
+- type: textarea
+  id: logs
+  attributes:
+    label: Log, if it does not start on the Switch
+    description: '`boot.txt`, `crash.txt` and `scpt.log` from `sdmc:/switch/scpt/logs/`, as far as they are there (with `logging = true` in `sdmc:/switch/scpt/scpt.toml`), and the newest file from `sdmc:/atmosphere/crash_reports/`.'
+- type: input
+  id: system
+  attributes:
+    label: Firmware and Atmosphère version
+    description: System Settings > System shows both.
+    placeholder: e.g. 21.0.0, Atmosphère 1.10.0
+- type: dropdown
+  id: start
+  attributes:
+    label: How you start the game
+    description: 'From the album there is too little memory: please try one of the first two before you report a crash.'
+    options:
+    - Homebrew Menu, holding R while starting a game (title takeover)
+    - Icon on the HOME menu (forwarder)
+    - Homebrew Menu from the album
+    - Not relevant
+  validations:
+    required: true
+- type: checkboxes
+  id: rules
+  attributes:
+    label: Before you send this
+    options:
+    - label: I built the port from my own copy of the game.
+      required: true
+    - label: Nothing I attach contains game files, an NRO, or keys. (Logs, crash reports and screenshots are fine.)
+      required: true

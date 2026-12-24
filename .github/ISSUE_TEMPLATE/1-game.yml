@@ -1,0 +1,133 @@
+name: Problem in the game
+description: Crash, wrong graphics, low frame rate, sound, controls or saves.
+labels:
+- bug
+body:
+- type: markdown
+  attributes:
+    value: |
+      Thanks for reporting! The more of this you can fill in, the sooner the problem can be found. **A log and a screenshot help the most.** German is fine too.
+
+      Please check first that you are on the [latest release](https://github.com/itouchdennis/scpt-nx/releases/latest) and that the problem is not [reported already](https://github.com/itouchdennis/scpt-nx/issues?q=is%3Aissue).
+- type: dropdown
+  id: kind
+  attributes:
+    label: What kind of problem is it?
+    options:
+    - Crash or freeze
+    - Wrong graphics (light, shadows, textures, flicker)
+    - Low frame rate or stutter
+    - Sound or speech
+    - Controls or gyro
+    - Saving or loading
+    - Something else
+  validations:
+    required: true
+- type: textarea
+  id: what
+  attributes:
+    label: What happens?
+    description: What you see, and what you expected instead.
+  validations:
+    required: true
+- type: textarea
+  id: where
+  attributes:
+    label: Where does it happen, and how do you get there?
+    description: The mission and the place in it, and what you did right before. Does it happen every time?
+    placeholder: |-
+      1. Load mission ...
+      2. Go to ...
+      3. ...
+  validations:
+    required: true
+- type: textarea
+  id: pictures
+  attributes:
+    label: Screenshots or video
+    description: |-
+      Use the Capture button on the console, or take a photo of the screen. For flicker or stutter a short video says more than a picture. If you know how it should look, add a picture of that too.
+
+      **Wrong light, shadows or colours?** These two help a lot:
+      - Add `show_position = true` to `sdmc:/switch/scpt/scpt.toml` (above `[controller]`). The map and Sam's position then show on the screen, and so in your screenshot.
+      - With `logging = true` on as well, stand where you see it and hold both sticks in (L3 + R3) until "TRACE WRITTEN TO THE LOG" shows. Then attach the log and the files `zsamp_*.pgm` from `sdmc:/switch/scpt/dumps/`.
+- type: textarea
+  id: logs
+  attributes:
+    label: Log
+    description: |-
+      1. Add `logging = true` to `sdmc:/switch/scpt/scpt.toml` on the SD card, near the top of the file and above `[controller]`. If the line is there as `logging = false`, change it.
+      2. Start the game, go to where the problem is, then close the game.
+      3. Attach `sdmc:/switch/scpt/logs/scpt.log`.
+      4. **If it crashed:** also attach `sdmc:/switch/scpt/logs/crash.txt` and the newest file from `sdmc:/atmosphere/crash_reports/`.
+      5. **If it is slow:** set `profiling = true` as well and play the slow place for at least 30 seconds.
+
+      Turn both off again afterwards, they slow the game down. Drag the files into this box (put them in a `.zip` if GitHub refuses one).
+- type: input
+  id: version
+  attributes:
+    label: Version of the port
+    description: The Homebrew Menu shows it beside the game. If you built from the source yourself, add the commit.
+    placeholder: e.g. v0.4.7
+  validations:
+    required: true
+- type: dropdown
+  id: console
+  attributes:
+    label: Console
+    options:
+    - Switch (first model, V1)
+    - Switch (V2)
+    - Switch OLED
+    - Switch Lite
+    - Not sure
+  validations:
+    required: true
+- type: dropdown
+  id: mode
+  attributes:
+    label: Handheld or docked?
+    options:
+    - Handheld
+    - Docked
+    - Both
+  validations:
+    required: true
+- type: input
+  id: clocks
+  attributes:
+    label: Clocks
+    description: Do you use an overclocking tool? If so, the CPU, GPU and memory clocks.
+    placeholder: e.g. stock, or CPU 1785 / GPU 460 / memory 1600 MHz
+- type: input
+  id: system
+  attributes:
+    label: Firmware and Atmosphère version
+    description: System Settings > System shows both.
+    placeholder: e.g. 21.0.0, Atmosphère 1.10.0
+- type: dropdown
+  id: start
+  attributes:
+    label: How you start the game
+    description: 'From the album there is too little memory: please try one of the first two before you report a crash.'
+    options:
+    - Homebrew Menu, holding R while starting a game (title takeover)
+    - Icon on the HOME menu (forwarder)
+    - Homebrew Menu from the album
+    - Not relevant
+  validations:
+    required: true
+- type: textarea
+  id: settings
+  attributes:
+    label: Changed settings
+    description: What you changed in the recomp settings, or the contents of `sdmc:/switch/scpt/scpt.toml`. Leave it empty if you changed nothing.
+- type: checkboxes
+  id: rules
+  attributes:
+    label: Before you send this
+    options:
+    - label: I built the port from my own copy of the game.
+      required: true
+    - label: Nothing I attach contains game files, an NRO, or keys. (Logs, crash reports and screenshots are fine.)
+      required: true

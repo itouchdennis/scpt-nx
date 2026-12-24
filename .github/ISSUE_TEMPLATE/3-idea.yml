@@ -1,0 +1,24 @@
+name: Idea or wish
+description: Something you would like the port to do.
+labels:
+- enhancement
+body:
+- type: textarea
+  id: idea
+  attributes:
+    label: What would you like?
+    description: Describe the idea and what it would be good for.
+  validations:
+    required: true
+- type: textarea
+  id: pictures
+  attributes:
+    label: Pictures or examples
+    description: If it is easier to show than to describe, or another game or port does it well.
+- type: dropdown
+  id: test
+  attributes:
+    label: Would you test it on your console?
+    options:
+    - 'Yes'
+    - 'No'

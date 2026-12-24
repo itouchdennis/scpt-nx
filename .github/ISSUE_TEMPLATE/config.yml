@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: How to build and install
+    url: https://github.com/itouchdennis/scpt-nx/blob/main/docs/HOW_TO_BUILD.md
+    about: The steps for Windows and Linux, and what goes where on the SD card.
