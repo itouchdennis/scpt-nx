@@ -1,0 +1,14 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Tom Clancy's Splinter Cell: Pandora Tomorrow",
+  "wikidata": "Q1053110",
+  "system": "Xbox",
+  "type": "recomp",
+  "project": "scpt-nx",
+  "status": "in-progress",
+  "targets": [
+    "Switch"
+  ],
+  "toolchain": "Xboxxberecomp",
+  "notes": "Unofficial Nintendo Switch homebrew port. Source and build scripts only: no game files, no prebuilt binaries. You build it yourself from your own legally acquired copy of the game."
+}
